@@ -7,6 +7,7 @@ import { openEditor, loadCustomTracks, deleteCustomTrack } from "./editor.js";
 import { initBoard, recordTime, standings, isShared, myName, setMyName } from "./board.js";
 import { commentator, STYLE_KNOBS, PRESETS, styleFromWords, styleFromClaude, applyStyle, evolve } from "./lab.js";
 import { drawNet, drawCurve } from "./netviz.js";
+import { createAudio, revs } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
 const clip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -143,7 +144,7 @@ function startLights() {
   state.phase = "lights";
   state.lightsT = 0;
   showBanner("", "", true, false);
-  audio.start();
+  audio.unlock();
 }
 
 // ---- Commentary and banners ---------------------------------------------------
@@ -180,6 +181,7 @@ function showBanner(text, sub, lights, cta) {
 
 function finishRace() {
   state.phase = "done";
+  audio.fanfare();
   const o = state.race.order();
   const human = state.race.racers.find((r) => r.id === "human");
   let sub = o.map((r, i) => `P${i + 1} ${r.name}${r.finished ? "" : r.retired ? " (retired)" : " (DNF)"}`).join(", ");
@@ -272,9 +274,8 @@ function renderTower() {
 const GAUGE_LEN = 2 * Math.PI * 62 * 0.75;
 function renderGauge(r, p) {
   const kmh = p.v * 3.6;
-  const gearSpan = V_MAX / 6;
-  const gear = p.v < 0.3 ? "N" : String(Math.min(6, 1 + Math.floor(p.v / gearSpan)));
-  const rpm = p.v < 0.3 ? 0.12 : clip(0.3 + ((p.v % gearSpan) / gearSpan) * 0.7, 0, 1);
+  const { rpm, gear: g } = revs(p.v);
+  const gear = g === 0 ? "N" : String(g);
   $("kmh").textContent = kmh.toFixed(0);
   $("gear").textContent = gear;
   $("rpmArc").style.strokeDashoffset = String(GAUGE_LEN * (1 - rpm));
@@ -441,45 +442,16 @@ function renderLearn() {
   $("learnNote").textContent = `${focus.name}: ${snap.progress < 0.01 ? "barely gets off the grid: it has not learned to drive yet" : `on average drives ${Math.round(snap.progress * 100)}% of the way round a circuit it has never seen before it crashes or runs off`}. Faint line: the reward it was chasing during training.`;
 }
 
-// ---- Engine sound -----------------------------------------------------------------
-const audio = {
-  ctx: null, osc: null, osc2: null, gain: null, filter: null,
-  start() {
-    if (this.ctx || state.muted) return;
-    try {
-      const ctx = (this.ctx = new AudioContext());
-      this.osc = ctx.createOscillator();
-      this.osc.type = "sawtooth";
-      this.osc2 = ctx.createOscillator();
-      this.osc2.type = "square";
-      this.filter = ctx.createBiquadFilter();
-      this.filter.type = "lowpass";
-      this.filter.frequency.value = 900;
-      this.gain = ctx.createGain();
-      this.gain.gain.value = 0;
-      const g2 = ctx.createGain();
-      g2.gain.value = 0.35;
-      this.osc.connect(this.filter);
-      this.osc2.connect(g2).connect(this.filter);
-      this.filter.connect(this.gain).connect(ctx.destination);
-      this.osc.start();
-      this.osc2.start();
-    } catch { this.ctx = null; }
-  },
-  update(r, p) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const gearSpan = V_MAX / 6;
-    const rpm = p.v < 0.3 ? 0.12 : 0.3 + ((p.v % gearSpan) / gearSpan) * 0.7;
-    const f = 55 + rpm * 190;
-    this.osc.frequency.setTargetAtTime(f, t, 0.05);
-    this.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-    const thr = r.last?.final.throttle ?? 0;
-    this.filter.frequency.setTargetAtTime(500 + thr * 1500, t, 0.08);
-    const on = !state.muted && state.phase !== "loading" && !document.hidden;
-    this.gain.gain.setTargetAtTime(on ? 0.05 + thr * 0.06 : 0, t, 0.1);
-  },
-};
+// ---- Sound ---------------------------------------------------------------------------
+const audio = createAudio();
+function listener() {
+  const c = world.camera.position;
+  const l = world.camState.look;
+  return { x: c.x, y: c.z, h: Math.atan2(l.z - c.z, l.x - c.x) };
+}
+world.onEvent = (ev) => audio.event(ev, listener());
+// Browsers only allow sound after a click or key press
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => audio.unlock(), { capture: true });
 
 // ---- Main loop -------------------------------------------------------------------
 function poseNow(r) {
@@ -539,7 +511,9 @@ function frame(now) {
       const on = Math.min(5, Math.floor(state.lightsT / 0.6));
       [...$("lights").children].forEach((el, i) => el.classList.toggle("on", i < on));
       world.setLights(on);
+      audio.lights(on);
       if (state.lightsT > 3.4) {
+        audio.lights(0);
         state.phase = "racing";
         race.phase = "racing";
         world.setLights(0);
@@ -566,11 +540,15 @@ function frame(now) {
     const home = state.screen === "home";
     world.cameraMode = state.camera === "heli" ? "chase" : state.camera;
     world.render(race, focus.id, pose, dt, { sensors: state.sensors && !home, overview: home || state.camera === "heli" });
-    if (home) { requestAnimationFrame(frame); return; }
+    if (home) {
+      audio.update({ race, focusId: null, pose, listener: listener(), screen: "home", phase: state.phase, rain: state.rain, camera: "heli" });
+      requestAnimationFrame(frame);
+      return;
+    }
     const fp = pose(focus);
     renderGauge(focus, fp);
     drawMinimap(pose);
-    audio.update(focus, fp);
+    audio.update({ race, focusId: focus.id, pose, listener: listener(), screen: state.screen, phase: state.phase, rain: state.rain, camera: state.camera });
     if (state.phase === "racing") commentator.maybeCall(race, focus, now);
     adaptQuality(dt);
     uiT += dt;
@@ -685,10 +663,19 @@ function setSpeed(v) {
 }
 function setMuted(m) {
   state.muted = m;
-  $("mute").setAttribute("aria-pressed", String(m));
+  $("mute").setAttribute("aria-pressed", String(!m));
   $("muteIcon").setAttribute("href", m ? "#i-mute" : "#i-sound");
-  $("mute").title = m ? "Sound is off" : "Sound is on";
-  if (!m && state.phase !== "loading" && state.screen === "race") audio.start();
+  $("mute").title = m ? "Engine and effects are off" : "Engine and effects are on";
+  audio.setSfx(!m);
+  persist();
+}
+function setMusic(on) {
+  state.music = on;
+  for (const b of document.querySelectorAll("[data-music]")) {
+    b.setAttribute("aria-pressed", String(on));
+    b.title = on ? "Music is on" : "Music is off";
+  }
+  audio.setMusic(on);
   persist();
 }
 function setBrain(open) {
@@ -702,6 +689,8 @@ function openSettings() {
   $("setClaude").checked = state.claude;
   $("setVoice").checked = state.voice;
   $("setLang").value = state.lang;
+  $("setMusicVol").value = String(Math.round(state.musicVolume * 100));
+  $("setSfxVol").value = String(Math.round(state.sfxVolume * 100));
   $("claudeNote").textContent = commentator.available()
     ? "Claude watches the race and writes a line every few seconds. The first time, you are asked to allow it."
     : "Claude commentary works when this page is opened on claude.ai. The built-in commentary still runs.";
@@ -779,6 +768,13 @@ function bindInput() {
   });
   $("speedBtn").addEventListener("click", () => setSpeed(SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length]));
   $("mute").addEventListener("click", () => setMuted(!state.muted));
+  for (const b of document.querySelectorAll("[data-music]")) b.addEventListener("click", () => setMusic(!state.music));
+  for (const [id, key] of [["setMusicVol", "musicVolume"], ["setSfxVol", "sfxVolume"]]) $(id).addEventListener("input", (e) => {
+    state[key] = Number(e.target.value) / 100;
+    audio[key] = state[key];
+    audio.applyLevels();
+    persist();
+  });
   $("sensors").addEventListener("click", () => {
     state.sensors = !state.sensors;
     $("sensors").setAttribute("aria-pressed", String(state.sensors));
@@ -885,7 +881,7 @@ function bindInput() {
   $("boardName").value = myName();
   $("boardName").addEventListener("change", (e) => setMyName(e.target.value.trim()));
   for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
-  document.addEventListener("visibilitychange", () => { if (audio.ctx) document.hidden ? audio.ctx.suspend() : audio.ctx.resume(); });
+  document.addEventListener("visibilitychange", () => (document.hidden ? audio.suspend() : audio.resume()));
 }
 
 function setStyle(values, why) {
@@ -919,7 +915,7 @@ function drawEvo(gens) {
 
 let hotState = {};
 function persist() {
-  const snap = { circuit: state.circuit, mode: state.mode, laps: state.laps, speed: state.speed, camera: state.camera, focus: state.focus, muted: state.muted, sensors: state.sensors, time: state.time, rain: state.rain, quality: state.quality, contact: state.contact, voice: state.voice, lang: state.lang, style: state.style };
+  const snap = { circuit: state.circuit, mode: state.mode, laps: state.laps, speed: state.speed, camera: state.camera, focus: state.focus, muted: state.muted, music: state.music, musicVolume: state.musicVolume, sfxVolume: state.sfxVolume, sensors: state.sensors, time: state.time, rain: state.rain, quality: state.quality, contact: state.contact, voice: state.voice, lang: state.lang, style: state.style };
   save(snap);
   hotState = snap;
 }
@@ -962,6 +958,11 @@ async function boot(restored) {
   state.camera = CAMERAS.some(([id]) => id === pref.camera) ? pref.camera : "chase";
   state.focus = pref.focus || (state.mode === "human" ? "human" : "hybrid");
   state.muted = !!pref.muted;
+  state.music = pref.music !== false;
+  state.musicVolume = clip(Number(pref.musicVolume ?? 0.6), 0, 1);
+  state.sfxVolume = clip(Number(pref.sfxVolume ?? 0.8), 0, 1);
+  audio.musicVolume = state.musicVolume;
+  audio.sfxVolume = state.sfxVolume;
   state.sensors = pref.sensors !== false;
   fillCircuits();
   $("laps").value = String(state.laps);
@@ -972,6 +973,7 @@ async function boot(restored) {
   setSpeed(state.speed);
   if (matchMedia("(max-width: 1100px) and (min-width: 901px)").matches) document.body.classList.add("brain-closed");
   setMuted(state.muted);
+  setMusic(state.music);
   persist();
   bindInput();
   setTab("net");
@@ -1002,6 +1004,7 @@ window.neuropilot = {
   start: startLights,
   dropAhead: (id, metres = 24) => state.race.dropAhead(id, metres),
   drivers: [...DRIVERS, HUMAN],
+  audio,
 };
 
 const hot = window.claude?.hot;

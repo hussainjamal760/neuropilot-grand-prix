@@ -863,6 +863,7 @@ export class World {
     }
 
     for (const ev of race.events.splice(0)) {
+      this.onEvent?.(ev);
       if (ev.type === "crash") this.burst(ev.x, ev.y);
       if (ev.type === "drop") this.burst(ev.x, ev.y, 0xffffff);
       if (ev.type === "contact") this.burst(ev.x, ev.y, 0xffd27a);

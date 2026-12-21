@@ -46,6 +46,9 @@ More in the game:
 - **AI lab**: tell the rules how to drive in a sentence (Claude turns it into rule
   settings on claude.ai; keywords work elsewhere), and watch a driver learn a circuit
   by evolution in a Web Worker, then race it.
+- **Sound**: an original synthwave soundtrack and engine, tyre, wind, kerb, rain and
+  impact sounds, all synthesised in the browser with the Web Audio API (no audio files).
+  Music and effects have their own buttons and volume sliders.
 - **Claude commentary**: on claude.ai, Claude can commentate the race from the
   glass-box data, in English or Roman Urdu, and read it aloud.
 

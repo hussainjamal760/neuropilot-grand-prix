@@ -68,6 +68,11 @@ body:not([data-screen=home]) #home{display:none}
 .modes em{grid-row:span 2;grid-column:3;font:600 12px/1 var(--font);font-style:normal;color:#16181b;background:var(--lilac);padding:5px 8px;border-radius:6px}
 .home-links{display:flex;flex-wrap:wrap;gap:8px}
 .home-links button{min-height:40px;font-size:14px}
+.home-links .music-toggle{display:flex;align-items:center;gap:7px}
+.home-links .music-toggle[aria-pressed=true]{background:rgba(255,255,255,.08);color:#fff;border-color:var(--lilac)}
+#toolbar button[data-music][aria-pressed=false],#toolbar #mute[aria-pressed=false]{opacity:.55}
+#toolbar button[data-music][aria-pressed=true],#toolbar #mute[aria-pressed=true]{background:transparent;color:#fff}
+input[type=range]{padding:0;min-height:32px;accent-color:#9b6bff;background:none;border:0}
 .setup{align-self:end;justify-self:end;margin:var(--pad);padding:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;width:min(420px,calc(100% - 2*var(--pad)))}
 .setup h2{grid-column:1/-1;font-size:20px}
 .setup .wide{grid-column:1/-1}
@@ -151,8 +156,9 @@ body.learn[data-screen=race] #learnPanel{display:grid}
 /* ---- The AI brain panel ---- */
 #brain{position:relative;width:var(--brainW);flex:none;margin:var(--pad) var(--pad) var(--pad) 0;display:flex;flex-direction:column;overflow:hidden;z-index:3}
 body[data-screen=home] #brain,.brain-closed #brain{display:none}
-#brainOpen{display:none}
-.brain-closed #brainOpen{display:flex}
+#toolbar #brainOpen{display:none}
+.brain-closed #toolbar #brainOpen{display:flex}
+@media (max-width:1440px){body:not(.brain-closed) #toolbar .label:not(#camLabel){display:none}}
 .brain-head{display:flex;align-items:center;gap:10px;padding:12px 14px 8px}
 .brain-head h2{font-size:24px;display:flex;align-items:center;gap:8px;flex:1}
 .brain-head h2 i{width:10px;height:24px;border-radius:3px;display:block}
@@ -302,6 +308,7 @@ kbd{font:600 13px var(--font);border:1px solid var(--field-line);border-bottom-w
   <symbol id="i-fast" viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM12 6l8 6-8 6z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
   <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
   <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h-1V4z"/></symbol>
@@ -329,6 +336,7 @@ kbd{font:600 13px var(--font);border:1px solid var(--field-line);border-bottom-w
           <button type="button" data-open="how">How it works</button>
           <button type="button" data-open="board">Leaderboard</button>
           <button type="button" data-open="settings">Settings</button>
+          <button type="button" data-music aria-pressed="true" class="music-toggle"><svg class="i"><use href="#i-music"/></svg>Music</button>
         </div>
       </div>
       <form class="setup glass" aria-labelledby="setupTitle" onsubmit="return false">
@@ -355,7 +363,8 @@ kbd{font:600 13px var(--font);border:1px solid var(--field-line);border-bottom-w
           <button id="sensors" type="button" aria-pressed="true" title="Show sensor rays and the A* line"><svg class="i"><use href="#i-radar"/></svg><span class="label">Sensors</span></button>
           <button id="dropAhead" type="button" title="Drop a tyre stack in front of the focused car"><svg class="i"><use href="#i-cone"/></svg><span class="label">Tyre stack</span></button>
           <button id="speedBtn" type="button" title="Simulation speed"><svg class="i"><use href="#i-fast"/></svg><span id="speedLabel">1×</span></button>
-          <button id="mute" type="button" aria-pressed="false" title="Engine sound"><svg class="i"><use href="#i-sound" id="muteIcon"/></svg><span class="sr">Sound</span></button>
+          <button id="mute" type="button" aria-pressed="true" title="Engine and effects"><svg class="i"><use href="#i-sound" id="muteIcon"/></svg><span class="sr">Engine and effects</span></button>
+          <button type="button" data-music aria-pressed="true" title="Music"><svg class="i"><use href="#i-music"/></svg><span class="sr">Music</span></button>
           <span class="sep" aria-hidden="true"></span>
           <button id="start" type="button" title="Restart the race"><svg class="i"><use href="#i-restart"/></svg><span class="label">Restart</span></button>
           <button id="brainOpen" type="button" title="Show the AI brain"><svg class="i"><use href="#i-brain"/></svg><span class="label">AI brain</span></button>
@@ -440,6 +449,10 @@ kbd{font:600 13px var(--font);border:1px solid var(--field-line);border-bottom-w
       <label for="setLang">Claude commentary language
         <select id="setLang"><option>English</option><option>Roman Urdu</option></select>
       </label>
+    </div>
+    <div class="grid2">
+      <label for="setMusicVol">Music volume<input type="range" id="setMusicVol" min="0" max="100" step="5"></label>
+      <label for="setSfxVol">Engine and effects volume<input type="range" id="setSfxVol" min="0" max="100" step="5"></label>
     </div>
     <label class="check"><input type="checkbox" id="setContact"> Cars can touch (wheel-to-wheel contact)</label>
     <p class="hint">With contact on, the rules see the other cars and can brake or move over. The neural network was trained alone and does not.</p>
