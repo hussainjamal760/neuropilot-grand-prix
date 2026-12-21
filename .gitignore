@@ -1,0 +1,7 @@
+.venv/
+
+.vscode/
+# Training output
+runs/
+__pycache__/
+*.pyc

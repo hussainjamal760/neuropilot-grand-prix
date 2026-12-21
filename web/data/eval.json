@@ -1,0 +1,31 @@
+{
+  "tracks": 50,
+  "range": "51-100",
+  "obstacles": 6,
+  "summary": {
+    "Pure RL (PPO)": {
+      "lap_completion": 0.18,
+      "crash_rate": 0.72,
+      "off_track_rate": 0.1,
+      "mean_lap_time": 24.88148148148148,
+      "mean_progress": 0.5887760480516325,
+      "intervention_rate": 0.0
+    },
+    "Rules only": {
+      "lap_completion": 0.94,
+      "crash_rate": 0.06,
+      "off_track_rate": 0.0,
+      "mean_lap_time": 33.90283687943263,
+      "mean_progress": 0.9766278942998211,
+      "intervention_rate": 0.2588123824881691
+    },
+    "NeuroPilot (hybrid)": {
+      "lap_completion": 0.96,
+      "crash_rate": 0.04,
+      "off_track_rate": 0.0,
+      "mean_lap_time": 30.48402777777778,
+      "mean_progress": 0.9867908360612941,
+      "intervention_rate": 0.4719650054721603
+    }
+  }
+}
