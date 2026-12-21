@@ -1,0 +1,80 @@
+{
+ "depth": 3,
+ "samples": 12522,
+ "rules": [
+  {
+   "when": "clear road, slightly left at most 24 m, clear road ahead above 24 m, clear road, slightly right at most 32 m",
+   "then": "the network keeps the wheel straight",
+   "share": 0.7034,
+   "purity": 0.694,
+   "kind": "steering"
+  },
+  {
+   "when": "clear road, slightly left at most 24 m, clear road ahead at most 24 m, clear road, slightly right at most 32 m",
+   "then": "the network steers right",
+   "share": 0.084,
+   "purity": 0.644,
+   "kind": "steering"
+  },
+  {
+   "when": "steering angle above 1 °, clear road ahead at most 39 m, clear road, slightly right above 32 m",
+   "then": "the network steers right",
+   "share": 0.0838,
+   "purity": 0.751,
+   "kind": "steering"
+  },
+  {
+   "when": "steering angle at most 1 °, clear road ahead at most 39 m, clear road, slightly right above 32 m",
+   "then": "the network steers right",
+   "share": 0.0597,
+   "purity": 0.988,
+   "kind": "steering"
+  },
+  {
+   "when": "clear road, slightly left above 33 m, clear road, slightly right at most 32 m",
+   "then": "the network steers left",
+   "share": 0.0372,
+   "purity": 1.0,
+   "kind": "steering"
+  },
+  {
+   "when": "speed at most 122 km/h, offset from centre above -2.1 m, clear road ahead above 27 m",
+   "then": "the network accelerates",
+   "share": 0.3687,
+   "purity": 0.997,
+   "kind": "pedals"
+  },
+  {
+   "when": "speed above 122 km/h, offset from centre above -2.1 m, clear road ahead above 27 m",
+   "then": "the network accelerates",
+   "share": 0.2484,
+   "purity": 0.885,
+   "kind": "pedals"
+  },
+  {
+   "when": "speed above 111 km/h, offset from centre at most -2.1 m, clear road ahead above 28 m",
+   "then": "the network lifts off",
+   "share": 0.135,
+   "purity": 0.643,
+   "kind": "pedals"
+  },
+  {
+   "when": "speed at most 109 km/h, offset from centre above -2.1 m, clear road ahead at most 27 m",
+   "then": "the network accelerates",
+   "share": 0.0768,
+   "purity": 0.967,
+   "kind": "pedals"
+  },
+  {
+   "when": "speed at most 111 km/h, offset from centre at most -2.1 m, clear road ahead above 28 m",
+   "then": "the network accelerates",
+   "share": 0.041,
+   "purity": 0.864,
+   "kind": "pedals"
+  }
+ ],
+ "fidelity_steering": 0.717,
+ "fidelity_pedals": 0.852,
+ "fidelity": 0.784,
+ "target": "steering choice on 72% and pedal choice on 85%"
+}

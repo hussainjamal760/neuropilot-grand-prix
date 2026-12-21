@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuroPilot Grand Prix</title>
 <meta name="claude:search" content="A 3D browser racing game built with three.js where three AI drivers race open-wheel cars on procedurally generated circuits with grandstands, trees, kerbs and tyre stacks: a pure reinforcement-learning policy, a rules-only driver, and NeuroPilot, a neuro-symbolic hybrid whose rule engine shields the neural network. Chase, cockpit, trackside and helicopter cameras, a speedometer, engine sound and a live glass-box panel showing which rules fire, the fuzzy braking logic and the A* detour line. You can race the AI yourself with keyboard or touch, or click the road to drop a tyre stack in front of them.">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700;800&family=Saira:wght@400;500;600&display=swap" rel="stylesheet">
@@ -53,7 +54,7 @@ button.go{background:var(--hybrid)!important;border-color:var(--hybrid)!importan
 #tags{position:absolute;inset:0;pointer-events:none;z-index:1}
 .tag{position:absolute;left:0;top:0;font:700 14px/1 var(--display);padding:4px 7px 3px;border-radius:5px;background:rgba(16,18,21,.7);border-bottom:3px solid var(--c);white-space:nowrap;letter-spacing:.02em}
 
-#tower{position:absolute;top:96px;left:16px;padding:6px 0;min-width:240px;z-index:2}
+#tower{position:absolute;top:calc(var(--top,84px) + 12px);left:16px;padding:6px 0;min-width:240px;z-index:2}
 #towerRows{display:grid}
 #tower .clock{font:700 15px/1 var(--display);color:#c9ced4;padding:4px 12px 8px;display:flex;justify-content:space-between;border-bottom:1px solid var(--glass-line);margin-bottom:4px}
 #tower .clock b{color:#fff;font-variant-numeric:tabular-nums;font-size:17px}
@@ -78,7 +79,7 @@ button.go{background:var(--hybrid)!important;border-color:var(--hybrid)!importan
 #gaugeName{font:700 15px/1 var(--display);margin-top:8px}
 
 #mini{position:absolute;left:16px;bottom:16px;width:180px;height:180px;z-index:2}
-#views{position:absolute;right:16px;top:96px;display:grid;gap:8px;justify-items:end;z-index:2}
+#views{position:absolute;right:16px;top:calc(var(--top,84px) + 12px);display:grid;gap:8px;justify-items:end;z-index:2}
 #cams{display:flex;flex-wrap:wrap;gap:6px;justify-content:end}
 #views .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
 #views button{min-height:38px;padding:0 12px;font-size:14px}
@@ -98,7 +99,7 @@ button.go{background:var(--hybrid)!important;border-color:var(--hybrid)!importan
 .lights span.on{background:#ff2b2b;box-shadow:0 0 22px #ff2b2b}
 
 /* Glass box drawer */
-#brain{position:absolute;top:96px;right:16px;bottom:16px;width:min(370px,calc(100% - 32px));z-index:3;display:flex;flex-direction:column;overflow:hidden}
+#brain{position:absolute;top:calc(var(--top,84px) + 12px);right:16px;bottom:16px;width:min(370px,calc(100% - 32px));z-index:3;display:flex;flex-direction:column;overflow:hidden}
 .brain-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}
 .brain-head h2{font-size:24px;display:flex;align-items:center;gap:8px;flex:1}
 .brain-head h2 i{width:10px;height:24px;border-radius:3px;display:block}
@@ -126,7 +127,7 @@ ol.rules li span small{display:block;font-size:13px;color:#d2bcff}
 .fuzzy .bars{grid-template-columns:62px minmax(0,1fr) 34px;font-size:13px}
 .fuzzy .wide{grid-column:1/-1}
 .fuzzy .wide .bars{grid-template-columns:62px minmax(0,1fr) 34px}
-#brainToggle{position:absolute;right:16px;top:96px;z-index:3;display:none}
+#brainToggle{display:none}
 .brain-closed #brain{display:none}
 .brain-closed #brainToggle{display:block}
 body:not(.brain-closed) :is(#views,#hudRight){right:402px}
@@ -140,12 +141,44 @@ body:not(.brain-closed) #ticker{right:604px}
 @media (hover:hover) and (pointer:fine){.human-mode #touch{display:none}}
 .human-mode #dropAhead{display:none}
 
+#ticker p.claude{color:#d2bcff}
+#ticker p.claude::before{content:"Claude  ";font-weight:600;color:#b48cff}
+
+/* Dialogs */
+dialog{border:0;padding:0;border-radius:14px;background:#1b1e22;color:#eef0f2;width:min(640px,calc(100% - 24px));max-height:calc(100svh - 24px)}
+dialog::backdrop{background:rgba(5,6,8,.6);backdrop-filter:blur(3px)}
+dialog :is(button,select,input){background:#2a2e34;border-color:#3d434a;color:#fff}
+dialog button.go{background:var(--hybrid);border-color:var(--hybrid)}
+dialog button:disabled{opacity:.45;cursor:not-allowed}
+.dlg{padding:16px 18px 18px;display:grid;gap:14px}
+.dlg-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.dlg-head h2{font-size:28px}
+.dlg h3{font-size:20px;margin-bottom:6px}
+.dlg section{display:grid;gap:8px;border-top:1px solid #33373d;padding-top:12px}
+.dlg label{color:#c9ced4}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.check{flex-direction:row;align-items:center;gap:10px;font-size:15px;color:#eef0f2!important;min-height:36px}
+.check input{width:20px;height:20px;accent-color:#9b6bff}
+.hint{margin:0;font-size:14px;color:#a3a9b1}
+.inline{display:flex;gap:8px}
+.inline input{flex:1;font:16px var(--font);border-radius:8px;border:1px solid;padding:0 12px;min-height:44px}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#edCanvas{width:100%;aspect-ratio:1;border-radius:10px;touch-action:none;cursor:crosshair;display:block}
+.knobs{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 44px}
+.knobs .changed{color:#d2bcff;font-weight:600}
+.evo{display:flex;align-items:end;gap:4px;height:120px;background:#14161a;border-radius:8px;padding:8px}
+.evo span{flex:1;background:#b48cff;border-radius:3px 3px 0 0;min-width:6px}
+.evo span.crash{background:#ff4a4a}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
 /* Lower bands */
 .band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
 .band.alt{background:var(--panel)}
 .band>*{max-width:1240px;margin-inline:auto}
 .band h2{font-size:clamp(30px,3.6vw,44px);margin-bottom:8px}
-.band>p{max-width:70ch;color:var(--muted);margin-top:0}
+.band>p{max-width:70ch;color:var(--muted);margin-top:0;margin-left:max(0px,calc((100% - 1240px) / 2))}
+.band>ol.distilled{margin-left:max(0px,calc((100% - 1240px) / 2))}
 .results{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;margin-top:22px}
 .results h3{font-size:22px;margin-bottom:10px}
 .results .bars{grid-template-columns:130px minmax(0,1fr) 56px;font-size:15px}
@@ -159,6 +192,20 @@ body:not(.brain-closed) #ticker{right:604px}
 .pipeline p{margin:0;font-size:15px;color:var(--muted)}
 .howto{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:14px;font-size:15px}
 kbd{font:600 13px var(--font);border:1px solid var(--line);border-bottom-width:3px;border-radius:5px;padding:1px 6px;background:var(--panel)}
+.board{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px;margin-top:18px;align-items:start}
+@media (max-width:760px){.board{grid-template-columns:minmax(0,1fr)}}
+.board h3{font-size:22px;margin-bottom:8px}
+.board input{font:16px var(--font);border:1px solid var(--line);border-radius:8px;padding:0 12px;min-height:44px;background:var(--panel);color:var(--ink)}
+.boardlist{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:2px}
+.boardlist li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;padding:8px 10px;border-radius:8px;background:light-dark(#eceef1,#24272c);font-size:16px}
+.boardlist li.you{background:light-dark(#fff3c4,#3a3218)}
+.boardlist li.ai{background:var(--hero-soft)}
+.boardlist li.empty{display:block;color:var(--muted)}
+.distilled{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:8px;max-width:900px}
+.distilled li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) 90px;gap:14px;align-items:baseline;padding:10px 14px;border-left:4px solid var(--hero);background:var(--panel);border-radius:0 8px 8px 0}
+.distilled b{font-family:var(--display);font-size:19px}
+.distilled small{color:var(--muted);text-align:right}
+@media (max-width:600px){.distilled li{grid-template-columns:minmax(0,1fr)}.distilled small{text-align:left}}
 footer{border-top:1px solid var(--line);padding:18px max(5vw,16px);color:var(--muted);font-size:14px}
 footer p{max-width:1240px;margin:0 auto}
 
@@ -192,9 +239,11 @@ footer p{max-width:1240px;margin:0 auto}
   #topbar h1{font-size:24px}
   .controls label{font-size:12px}
   .controls select,.controls button{min-height:40px;padding:0 10px;font-size:14px}
-  #views .row{display:none}
+  #views .row:not(.keep){display:none}
+  #views .keep button{min-height:34px;padding:0 8px;font-size:13px}
   #cams button{min-height:34px;padding:0 8px;font-size:13px}
   #cams{max-width:200px}
+  #views{max-width:calc(100% - 215px)}
   .human-mode #mini,.human-mode #hudRight{display:none}
   .human-mode #tower{transform:scale(.85);transform-origin:top left}
   #touch button{width:62px;height:62px}
@@ -212,11 +261,13 @@ footer p{max-width:1240px;margin:0 auto}
         <select id="mode">
           <option value="watch">Watch the AI race</option>
           <option value="human">Race the AI yourself</option>
+          <option value="timetrial">Time trial against ghosts</option>
         </select>
       </label>
       <label for="trackSel">Circuit
         <select id="trackSel"></select>
       </label>
+      <button id="deleteTrack" type="button" hidden>Delete circuit</button>
       <label for="laps">Laps
         <select id="laps"><option>1</option><option selected>2</option><option>3</option></select>
       </label>
@@ -239,6 +290,11 @@ footer p{max-width:1240px;margin:0 auto}
         <button id="sensors" type="button" aria-pressed="true">Sensors and A* line</button>
         <button id="dropAhead" type="button">Drop a tyre stack ahead</button>
         <button id="mute" type="button" aria-pressed="false">Sound on</button>
+      </div>
+      <div class="row keep">
+        <button id="openSettings" type="button">Settings</button>
+        <button id="openLab" type="button">AI lab</button>
+        <button id="openEditor" type="button">Build a circuit</button>
       </div>
       <button id="brainToggle" type="button" aria-controls="brain" aria-expanded="false">Open the glass box</button>
     </div>
@@ -305,6 +361,101 @@ footer p{max-width:1240px;margin:0 auto}
   </aside>
 </section>
 
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog" class="dlg">
+    <div class="dlg-head"><h2 id="settingsTitle">Settings</h2><button value="close">Done</button></div>
+    <div class="grid2">
+      <label for="setTime">Time of day
+        <select id="setTime"><option value="day">Afternoon</option><option value="sunset">Sunset</option><option value="night">Night</option></select>
+      </label>
+      <label for="setWeather">Weather
+        <select id="setWeather"><option value="dry">Dry</option><option value="rain">Rain (less grip)</option></select>
+      </label>
+      <label for="setQuality">Graphics
+        <select id="setQuality"><option value="auto">Automatic</option><option value="high">High: bloom and shadows</option><option value="low">Low: fastest</option></select>
+      </label>
+      <label for="setLang">Claude commentary language
+        <select id="setLang"><option>English</option><option>Roman Urdu</option></select>
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" id="setContact"> Cars can touch (wheel-to-wheel contact)</label>
+    <p class="hint">With contact on, the rules see the other cars and can brake or move over. The neural network was trained alone and does not.</p>
+    <label class="check"><input type="checkbox" id="setClaude"> Claude commentates the race</label>
+    <p class="hint" id="claudeNote"></p>
+    <label class="check"><input type="checkbox" id="setVoice"> Read commentary aloud</label>
+    <p class="hint">Rain lowers grip for every car: braking is weaker and the car slides wide past its cornering limit. None of the drivers trained in the wet.</p>
+  </form>
+</dialog>
+
+<dialog id="lab" aria-labelledby="labTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="labTitle">AI lab</h2><form method="dialog"><button value="close">Done</button></form></div>
+    <section>
+      <h3>Tell the rules how to drive</h3>
+      <form id="styleForm" class="inline">
+        <label for="styleText" class="sr">Driving instruction</label>
+        <input id="styleText" type="text" maxlength="300" placeholder="For example: be braver in corners but give tyre stacks more room">
+        <button type="submit" class="go">Apply</button>
+      </form>
+      <div class="presets">
+        <button type="button" data-preset="aggressive">Aggressive</button>
+        <button type="button" data-preset="careful">Careful</button>
+        <button type="button" data-preset="default">Trained settings</button>
+      </div>
+      <p class="hint" id="styleWhy">Claude turns a sentence into rule settings when the page is opened on claude.ai; elsewhere a few keywords work.</p>
+      <div class="bars knobs" id="styleKnobs"></div>
+      <p class="hint">Bar: current value. Tick: the trained value.</p>
+    </section>
+    <section>
+      <h3>Watch a driver learn this circuit</h3>
+      <p class="hint">Starts from a clumsy line-follower and evolves its four gains: eight tries per generation, the fastest clean lap survives. Runs in your browser, on the circuit without tyre stacks.</p>
+      <div class="evo" id="evoChart" aria-label="Best lap per generation"></div>
+      <p class="hint" id="evoStatus">Taller bars are faster laps. Short red bars are crashes.</p>
+      <div class="presets">
+        <button type="button" id="evoStart" class="go">Start training</button>
+        <button type="button" id="evoRace" disabled>Race the evolved driver</button>
+        <button type="button" id="evoReset">Back to Rules only</button>
+      </div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="editor" aria-labelledby="editorTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="editorTitle">Build a circuit</h2><form method="dialog"><button value="close">Cancel</button></form></div>
+    <div class="tools">
+      <label class="check"><input type="radio" name="edtool" value="corner" checked> Corners</label>
+      <label class="check"><input type="radio" name="edtool" value="stack"> Tyre stacks</label>
+      <button type="button" id="edUndo">Undo</button>
+      <button type="button" id="edClear">Clear</button>
+      <button type="button" id="edSample">Example</button>
+    </div>
+    <canvas id="edCanvas" aria-label="Circuit editor. Click to place corners in driving order; drag a corner to move it."></canvas>
+    <p class="hint" data-status></p>
+    <div class="inline">
+      <label for="edName" class="sr">Circuit name</label>
+      <input id="edName" type="text" maxlength="40" placeholder="Name your circuit">
+      <button type="button" id="edUse" class="go" disabled>Race on it</button>
+    </div>
+  </div>
+</dialog>
+
+
+<section class="band" id="board">
+  <h2>Time trial leaderboard</h2>
+  <p>Pick <b>Time trial against ghosts</b>, drive alone, and chase NeuroPilot's ghost and your own best run.</p>
+  <div class="board">
+    <div>
+      <h3 id="boardTitle">Circuit</h3>
+      <ol id="boardRows" class="boardlist"></ol>
+      <p class="hint" id="boardNote"></p>
+    </div>
+    <label for="boardName">Your name on the board
+      <input id="boardName" type="text" maxlength="24" placeholder="Driver name">
+    </label>
+  </div>
+</section>
+
 <section class="band" id="results">
   <h2>Who drives best when nobody has seen the track</h2>
   <p id="resultsLead">Measured in Python on held-out circuits, each with tyre stacks on the racing line. One lap per run.</p>
@@ -328,11 +479,18 @@ footer p{max-width:1240px;margin:0 auto}
     <span><kbd>1</kbd>–<kbd>4</kbd> follow a car</span>
     <span><kbd>C</kbd> change camera</span>
     <span><kbd>V</kbd> helicopter view</span>
+    <span>Settings: night, rain, contact, Claude commentary</span>
     <span>Click the road to drop a tyre stack</span>
   </div>
 </section>
 
-<footer><p>NeuroPilot: neuro-symbolic autonomous racing. Physics, sensors, rules, fuzzy logic and the planner are ports of the project's Python code and are checked step for step against it. Cars race as ghosts and do not collide with each other. 3D graphics use three.js (MIT licence).</p></footer>
+<section class="band" id="distilled">
+  <h2>What the network learned, in plain rules</h2>
+  <p id="distilledLead"></p>
+  <ol class="distilled" id="distilledRules"></ol>
+</section>
+
+<footer><p>NeuroPilot: neuro-symbolic autonomous racing. Physics, sensors, rules, fuzzy logic and the planner are ports of the project's Python code and are checked step for step against it. Wheel-to-wheel contact, rain and the evolved driver are game features; the measured results above use the Python setup. 3D graphics use three.js (MIT licence).</p></footer>
 
 <script type="module" src="js/main.js"></script>
 </body>

@@ -1,7 +1,18 @@
 // The 3D world: circuit, scenery, cars, effects and cameras (three.js).
 // Simulation x/y map to three.js x/z; a heading h faces (cos h, 0, sin h).
 import * as THREE from "../vendor/three.module.min.js";
+import { EffectComposer } from "../vendor/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "../vendor/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "../vendor/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "../vendor/addons/postprocessing/OutputPass.js";
 import { RAY_ANGLES, MAX_STEER, V_MAX } from "./sim.js";
+
+// Day, sunset and night: sky, light and fog for each
+export const ATMOSPHERES = {
+  day: { top: "#3f78c9", horizon: "#d9e6f2", sun: 0xfff1dc, sunI: 2.6, hemiSky: 0xcfe3ff, hemiGround: 0x4b6b35, hemiI: 1.15, sunDir: [-120, 160, 80], exposure: 1.05, bloom: 0.25, disc: 0xfff6dd, headlights: 0, hills: 0x6f8aa0 },
+  sunset: { top: "#2b3f86", horizon: "#f4a36b", sun: 0xffb070, sunI: 2.2, hemiSky: 0xf0c4a8, hemiGround: 0x3e4a2c, hemiI: 0.8, sunDir: [-220, 45, 60], exposure: 1.0, bloom: 0.45, disc: 0xffc58a, headlights: 6, hills: 0x6a5a78 },
+  night: { top: "#050a1c", horizon: "#1c2a48", sun: 0xb4c4ff, sunI: 0.9, hemiSky: 0x6a7ab0, hemiGround: 0x1c2618, hemiI: 0.9, sunDir: [80, 170, -60], exposure: 1.15, bloom: 0.9, disc: 0xdfe6ff, headlights: 60, hills: 0x1e2636 },
+};
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -154,13 +165,35 @@ function wall(track, lat, height) {
 
 // ---- Cars ---------------------------------------------------------------
 
-function makeCar(color) {
+function liveryTexture(color, number) {
+  return canvasTexture(256, 128, (g, w, h) => {
+    g.fillStyle = color;
+    g.fillRect(0, 0, w, h);
+    // A pale centre stripe and a number roundel
+    g.fillStyle = "rgba(255,255,255,.92)";
+    g.fillRect(0, h / 2 - 9, w, 18);
+    g.fillStyle = "rgba(0,0,0,.25)";
+    g.fillRect(0, h / 2 + 9, w, 4);
+    g.fillStyle = "#fff";
+    g.beginPath();
+    g.arc(w * 0.68, h / 2, 26, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#111";
+    g.font = "800 34px 'Saira Condensed', 'Arial Narrow', sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(String(number), w * 0.68, h / 2 + 2);
+  }, false);
+}
+
+function makeCar(color, number = 7) {
   const root = new THREE.Group();
   const chassis = new THREE.Group();
   root.add(chassis);
-  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.15 });
-  const carbon = new THREE.MeshStandardMaterial({ color: 0x1a1c1f, metalness: 0.4, roughness: 0.55 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 });
+  const livery = liveryTexture(color, number);
+  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.4, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const decal = new THREE.MeshPhysicalMaterial({ map: livery, metalness: 0.35, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const carbon = new THREE.MeshStandardMaterial({ color: 0x17191c, metalness: 0.5, roughness: 0.45 });
   const add = (geo, mat, x, y, z, parent = chassis) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -169,54 +202,76 @@ function makeCar(color) {
     parent.add(m);
     return m;
   };
-
-  // Tub: the tapered single-seater outline, extruded upward
-  const shape = new THREE.Shape();
-  const outline = [[2.1, 0], [1.4, 0.3], [0.2, 0.45], [-1.6, 0.5], [-1.95, 0.35], [-1.95, -0.35], [-1.6, -0.5], [0.2, -0.45], [1.4, -0.3]];
-  outline.forEach(([x, y], i) => (i ? shape.lineTo(x, y) : shape.moveTo(x, y)));
-  shape.closePath();
-  const tub = new THREE.ExtrudeGeometry(shape, { depth: 0.38, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 2 });
-  tub.rotateX(-Math.PI / 2);
-  add(tub, paint, 0, 0.18, 0);
-  // Sidepods, engine cover and airbox
-  add(new THREE.BoxGeometry(1.5, 0.34, 0.42), paint, -0.55, 0.42, 0.62);
-  add(new THREE.BoxGeometry(1.5, 0.34, 0.42), paint, -0.55, 0.42, -0.62);
-  const cover = add(new THREE.BoxGeometry(1.6, 0.36, 0.5), paint, -0.85, 0.7, 0);
-  cover.scale.set(1, 1, 1);
-  add(new THREE.BoxGeometry(0.5, 0.32, 0.32), carbon, -0.35, 0.95, 0);
-  // White stripe along the nose
-  add(new THREE.BoxGeometry(1.6, 0.02, 0.14), white, 1.0, 0.68, 0);
-  // Cockpit, helmet and halo
-  add(new THREE.BoxGeometry(0.75, 0.2, 0.46), carbon, 0.1, 0.62, 0);
-  const helmet = add(new THREE.SphereGeometry(0.17, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.2, clearcoat: 1 }), 0.05, 0.86, 0);
-  add(new THREE.BoxGeometry(0.12, 0.06, 0.26), new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.8, roughness: 0.1 }), 0.16, 0.88, 0, helmet.parent);
-  const halo = add(new THREE.TorusGeometry(0.34, 0.035, 6, 16, Math.PI), carbon, 0.18, 0.78, 0);
+  // Side profile (x forward, y up): low nose rising to the cockpit, engine cover sloping to the rear
+  const side = new THREE.Shape();
+  [[2.25, 0.2], [2.25, 0.3], [1.2, 0.48], [0.45, 0.62], [0.25, 0.78], [-0.35, 0.98], [-0.6, 0.96], [-1.6, 0.62], [-2.0, 0.45], [-2.0, 0.18], [-1.4, 0.12], [1.6, 0.12]]
+    .forEach(([x, y], i) => (i ? side.lineTo(x, y) : side.moveTo(x, y)));
+  side.closePath();
+  const bodyGeo = new THREE.ExtrudeGeometry(side, { depth: 0.5, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.08, bevelSegments: 4, curveSegments: 8 });
+  bodyGeo.translate(0, 0, -0.25);
+  // Taper the width toward the nose and the gearbox
+  const bp = bodyGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i);
+    const taper = x > 0.6 ? 1 - ((x - 0.6) / 1.75) * 0.55 : x < -1.5 ? 1 - ((-1.5 - x) / 0.6) * 0.3 : 1;
+    bp.setZ(i, bp.getZ(i) * taper);
+  }
+  bodyGeo.computeVertexNormals();
+  // UVs from the side so the livery stripe runs nose to tail
+  const uv = bodyGeo.attributes.uv;
+  for (let i = 0; i < bp.count; i++) uv.setXY(i, (bp.getX(i) + 2.3) / 4.6, (bp.getY(i) - 0.1) / 0.9);
+  add(bodyGeo, decal, 0, 0.05, 0);
+  // Sidepods with rounded inlets
+  const podShape = new THREE.Shape();
+  [[0.55, 0.0], [0.45, 0.3], [-0.5, 0.36], [-1.45, 0.16], [-1.45, 0.0]].forEach(([x, y], i) => (i ? podShape.lineTo(x, y) : podShape.moveTo(x, y)));
+  podShape.closePath();
+  const podGeo = new THREE.ExtrudeGeometry(podShape, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 3 });
+  for (const zs of [1, -1]) {
+    const pod = add(podGeo, paint, 0, 0.2, zs > 0 ? 0.42 : -0.78);
+    pod.scale.z = 1;
+    add(new THREE.BoxGeometry(0.04, 0.2, 0.3), carbon, 0.6, 0.38, zs * 0.6);
+  }
+  // Floor and diffuser
+  add(new THREE.BoxGeometry(3.2, 0.05, 1.45), carbon, -0.3, 0.12, 0);
+  add(new THREE.BoxGeometry(0.4, 0.18, 1.1), carbon, -2.05, 0.2, 0).rotation.z = -0.35;
+  // Cockpit opening, helmet and halo
+  add(new THREE.BoxGeometry(0.7, 0.08, 0.42), carbon, 0.0, 0.7, 0);
+  const helmet = add(new THREE.SphereGeometry(0.17, 20, 14), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.2, clearcoat: 1 }), -0.05, 0.86, 0);
+  add(new THREE.BoxGeometry(0.1, 0.07, 0.27), new THREE.MeshStandardMaterial({ color: 0x0e0e10, metalness: 0.9, roughness: 0.1 }), 0.08, 0.88, 0, helmet.parent);
+  const halo = add(new THREE.TorusGeometry(0.32, 0.035, 8, 20, Math.PI), carbon, 0.12, 0.8, 0);
   halo.rotation.set(Math.PI / 2, 0, Math.PI / 2);
-  // Front wing with endplates
-  add(new THREE.BoxGeometry(0.45, 0.06, 1.9), carbon, 1.95, 0.2, 0);
-  add(new THREE.BoxGeometry(0.42, 0.05, 1.9), paint, 1.9, 0.3, 0);
-  add(new THREE.BoxGeometry(0.5, 0.22, 0.04), carbon, 1.95, 0.27, 0.95);
-  add(new THREE.BoxGeometry(0.5, 0.22, 0.04), carbon, 1.95, 0.27, -0.95);
-  // Rear wing on pylons
-  add(new THREE.BoxGeometry(0.42, 0.07, 1.6), paint, -2.0, 1.05, 0);
-  add(new THREE.BoxGeometry(0.32, 0.05, 1.6), carbon, -1.98, 0.9, 0);
-  add(new THREE.BoxGeometry(0.5, 0.65, 0.04), carbon, -2.0, 0.8, 0.8);
-  add(new THREE.BoxGeometry(0.5, 0.65, 0.04), carbon, -2.0, 0.8, -0.8);
-  add(new THREE.BoxGeometry(0.08, 0.5, 0.08), carbon, -1.85, 0.68, 0);
-  // Rain light
-  const rain = add(new THREE.BoxGeometry(0.04, 0.08, 0.16), new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2020, emissiveIntensity: 0 }), -2.2, 0.5, 0);
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.25, 6), carbon, 0.42, 0.75, 0);
+  // Mirrors
+  for (const zs of [1, -1]) add(new THREE.BoxGeometry(0.12, 0.07, 0.16), paint, 0.35, 0.85, zs * 0.42);
+  // Front wing: two curved elements and endplates
+  for (const [y, w, d, mat] of [[0.16, 0.5, 1.95, carbon], [0.24, 0.34, 1.9, paint]]) {
+    const el = add(new THREE.BoxGeometry(w, 0.04, d), mat, 2.0, y, 0);
+    el.rotation.z = 0.08;
+  }
+  for (const zs of [1, -1]) add(new THREE.BoxGeometry(0.55, 0.24, 0.035), carbon, 2.0, 0.26, zs * 0.97);
+  // Rear wing on a swan-neck pylon
+  add(new THREE.BoxGeometry(0.44, 0.06, 1.55), paint, -2.0, 1.08, 0).rotation.z = 0.12;
+  add(new THREE.BoxGeometry(0.3, 0.05, 1.55), carbon, -1.98, 0.93, 0).rotation.z = 0.2;
+  for (const zs of [1, -1]) add(new THREE.BoxGeometry(0.55, 0.7, 0.035), decal, -2.0, 0.82, zs * 0.78);
+  add(new THREE.BoxGeometry(0.08, 0.45, 0.06), carbon, -1.85, 0.75, 0);
+  // Rain light and headlights (used at night)
+  const rain = add(new THREE.BoxGeometry(0.04, 0.08, 0.16), new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2020, emissiveIntensity: 0 }), -2.22, 0.45, 0);
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4e0, emissiveIntensity: 0 });
+  for (const zs of [1, -1]) add(new THREE.BoxGeometry(0.04, 0.05, 0.12), lampMat, 2.27, 0.26, zs * 0.25);
 
-  // Wheels: front ones sit in steering pivots
-  const tyre = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.85 });
-  const rim = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.8, roughness: 0.3 });
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.36, 20);
+  // Wheels: front ones sit in steering pivots; suspension arms to the tub
+  const tyre = new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.82 });
+  const rim = new THREE.MeshStandardMaterial({ color: 0xa8aeb4, metalness: 0.85, roughness: 0.25 });
+  const band = new THREE.MeshStandardMaterial({ color: number === 7 ? 0xf2c230 : 0xe8453c, roughness: 0.6 });
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.38, 28);
   wheelGeo.rotateX(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.38, 12);
+  const bandGeo = new THREE.TorusGeometry(0.27, 0.012, 6, 28);
+  const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.4, 14);
   rimGeo.rotateX(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.36, 0.05, 0.39);
+  const spokeGeo = new THREE.BoxGeometry(0.38, 0.045, 0.41);
   const wheels = [];
   const pivots = [];
-  for (const [x, z, front] of [[1.35, 0.85, true], [1.35, -0.85, true], [-1.35, 0.88, false], [-1.35, -0.88, false]]) {
+  for (const [x, z, front] of [[1.4, 0.86, true], [1.4, -0.86, true], [-1.4, 0.9, false], [-1.4, -0.9, false]]) {
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.34, z);
     root.add(pivot);
@@ -225,10 +280,13 @@ function makeCar(color) {
     add(wheelGeo, tyre, 0, 0, 0, wheel);
     add(rimGeo, rim, 0, 0, 0, wheel);
     add(spokeGeo, rim, 0, 0, 0, wheel);
+    for (const zs of [0.2, -0.2]) add(bandGeo, band, 0, 0, zs, wheel);
     wheels.push(wheel);
     if (front) pivots.push(pivot);
+    const arm = add(new THREE.BoxGeometry(0.05, 0.04, Math.abs(z) - 0.3), carbon, x, 0.4, z / 2 + Math.sign(z) * 0.15);
+    arm.castShadow = false;
   }
-  root.userData = { chassis, wheels, pivots, rain, roll: 0, pitch: 0, spin: 0, lastV: 0 };
+  root.userData = { chassis, wheels, pivots, rain, lampMat, roll: 0, pitch: 0, spin: 0, lastV: 0 };
   root.traverse((o) => { o.userData.carRoot = root; });
   return root;
 }
@@ -251,10 +309,19 @@ export class World {
     this.camState = { pos: new THREE.Vector3(0, 40, 0), look: new THREE.Vector3(), fov: 62, tvIndex: -1 };
     this.textures = Object.fromEntries(Object.entries(TEX).map(([k, f]) => [k, f()]));
     this.labels = new Map();
+    this.quality = "high";
+    this.atmosphere = { time: "day", rain: false };
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(new THREE.Scene(), this.camera);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.25, 0.6, 0.85);
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
     this.reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
   build(race, labelLayer) {
+    this.ghosts = [];
     const old = this.scene;
     if (old) old.traverse((o) => { o.geometry?.dispose?.(); });
     const scene = (this.scene = new THREE.Scene());
@@ -263,34 +330,38 @@ export class World {
     const hw = track.halfWidth;
     const T = this.textures;
 
-    // Sky dome with a horizon glow, fog to the same colour
-    const horizon = new THREE.Color("#d9e6f2");
+    // Sky dome with a horizon glow (colours set by setAtmosphere), fog to match
     const skyGeo = new THREE.SphereGeometry(2000, 32, 16);
-    const top = new THREE.Color("#3f78c9");
-    const colors = [];
-    const p = skyGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const k = clamp(p.getY(i) / 2000, 0, 1) ** 0.6;
-      const c = horizon.clone().lerp(top, k);
-      colors.push(c.r, c.g, c.b);
+    skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(skyGeo.attributes.position.count * 3), 3));
+    this.sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+    scene.add(this.sky);
+    scene.fog = new THREE.Fog(0xd9e6f2, 220, 1500);
+    const stars = new THREE.BufferGeometry();
+    const sp = [];
+    const sr = rng(7);
+    for (let i = 0; i < 900; i++) {
+      const th = sr() * Math.PI * 2;
+      const ph = Math.acos(0.15 + sr() * 0.85);
+      sp.push(Math.cos(th) * Math.sin(ph) * 1900, Math.cos(ph) * 1900, Math.sin(th) * Math.sin(ph) * 1900);
     }
-    skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    scene.add(new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
-    scene.fog = new THREE.Fog(horizon, 220, 1500);
+    stars.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    this.stars = new THREE.Points(stars, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85 }));
+    scene.add(this.stars);
 
-    // Light: one warm afternoon sun
-    scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x4b6b35, 1.15));
+    // Light: one sun (or moon), plus sky light
+    this.hemi = new THREE.HemisphereLight(0xcfe3ff, 0x4b6b35, 1.15);
+    scene.add(this.hemi);
     const sun = (this.sun = new THREE.DirectionalLight(0xfff1dc, 2.6));
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 400 });
+    const shadowSize = this.quality === "low" ? 1024 : 2048;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
+    Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 500 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
     this.sunOffset = new THREE.Vector3(-120, 160, 80);
     scene.add(sun, sun.target);
     const sunDisc = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.soft, color: 0xfff6dd, fog: false, depthWrite: false, transparent: true }));
     sunDisc.scale.set(260, 260, 1);
-    sunDisc.position.copy(this.sunOffset).normalize().multiplyScalar(1800);
     this.sunDisc = sunDisc;
     scene.add(sunDisc);
 
@@ -298,8 +369,28 @@ export class World {
     const grass = T.grass.clone();
     grass.needsUpdate = true;
     grass.repeat.set(300, 300);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ map: grass, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 8 }));
-    ground.rotation.x = -Math.PI / 2;
+    const grassMat = new THREE.MeshStandardMaterial({ map: grass, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 8 });
+    const far = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), grassMat);
+    far.rotation.x = -Math.PI / 2;
+    far.position.y = -0.3;
+    scene.add(far);
+    // Rolling terrain: flat where the circuit runs, hills rising away from it
+    const [bx0, bz0, bx1, bz1] = this.bounds();
+    const tcx = (bx0 + bx1) / 2;
+    const tcz = (bz0 + bz1) / 2;
+    const tsize = Math.max(bx1 - bx0, bz1 - bz0) + 700;
+    const seg = this.quality === "low" ? 90 : 150;
+    const tgeo = new THREE.PlaneGeometry(tsize, tsize, seg, seg);
+    tgeo.rotateX(-Math.PI / 2);
+    const tp = tgeo.attributes.position;
+    for (let i = 0; i < tp.count; i++) {
+      const x = tp.getX(i) + tcx;
+      const z = tp.getZ(i) + tcz;
+      tp.setXYZ(i, x, this.heightAt(x, z, tcx, tcz, tsize), z);
+    }
+    tgeo.computeVertexNormals();
+    this.terrainInfo = [tcx, tcz, tsize];
+    const ground = new THREE.Mesh(tgeo, grassMat);
     ground.receiveShadow = true;
     ground.name = "ground";
     scene.add(ground);
@@ -435,13 +526,14 @@ export class World {
       if (Math.abs(lat) < hw + 12) continue;
       if (Math.hypot(x - sx, z - sy) < 80) continue;
       const s = 0.7 + treeR() * 0.8;
-      dummy.position.set(x, 1.1 * s, z);
+      const gy = this.heightAt(x, z, ...this.terrainInfo);
+      dummy.position.set(x, 1.1 * s + gy, z);
       dummy.rotation.set(0, treeR() * 6, 0);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       trunks.setMatrixAt(nt++, dummy.matrix);
       const pine = treeR() < 0.5;
-      dummy.position.y = (pine ? 4.8 : 4.2) * s;
+      dummy.position.y = (pine ? 4.8 : 4.2) * s + gy;
       dummy.updateMatrix();
       if (pine && np < 400) pines.setMatrixAt(np++, dummy.matrix);
       else if (no < 400) oaks.setMatrixAt(no++, dummy.matrix);
@@ -454,8 +546,33 @@ export class World {
       scene.add(m);
     }
 
+    // Floodlight towers along the circuit; their lamps glow at night
+    const poleGeo = new THREE.CylinderGeometry(0.15, 0.2, 9, 6);
+    const headGeo = new THREE.BoxGeometry(1.4, 0.5, 0.6);
+    const poles = new THREE.InstancedMesh(poleGeo, steel, 80);
+    this.lampHeads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0xfff2d0, emissiveIntensity: 0 }), 80);
+    let nl = 0;
+    for (let sAlong = 20; sAlong < track.totalLength - 10 && nl < 80; sAlong += 45) {
+      const side = nl % 2 ? 1 : -1;
+      const [lx, lz, lh] = track.pointAt(sAlong, side * (hw + 8.5));
+      dummy.position.set(lx, 4.5, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      poles.setMatrixAt(nl, dummy.matrix);
+      dummy.position.set(lx - Math.sin(lh) * side * -0.8, 9, lz + Math.cos(lh) * side * -0.8);
+      dummy.rotation.set(0, -lh, side * 0.35);
+      dummy.updateMatrix();
+      this.lampHeads.setMatrixAt(nl, dummy.matrix);
+      nl++;
+    }
+    poles.count = nl;
+    this.lampHeads.count = nl;
+    poles.castShadow = true;
+    scene.add(poles, this.lampHeads);
+
     // Hills on the horizon
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x6f8aa0, roughness: 1, flatShading: true });
+    const hillMat = (this.hillMat = new THREE.MeshStandardMaterial({ color: 0x6f8aa0, roughness: 1, flatShading: true }));
     const hr = rng(99);
     const cx0 = (x0 + x1) / 2;
     const cz0 = (z0 + z1) / 2;
@@ -479,7 +596,7 @@ export class World {
     labelLayer.replaceChildren();
     this.labels.clear();
     for (const r of race.racers) {
-      const car = makeCar(r.color);
+      const car = makeCar(r.color, { hybrid: 7, rl: 21, rules: 44, human: 1 }[r.id] ?? 9);
       car.userData.id = r.id;
       scene.add(car);
       this.cars.set(r.id, car);
@@ -490,6 +607,32 @@ export class World {
       labelLayer.append(tag);
       this.labels.set(r.id, tag);
     }
+
+    // Headlights, lit at sunset and night
+    for (const car of this.cars.values()) {
+      const spot = new THREE.SpotLight(0xfff4e0, 0, 70, 0.5, 0.5, 1.2);
+      spot.position.set(1.9, 0.6, 0);
+      spot.target.position.set(18, 0, 0);
+      car.add(spot, spot.target);
+      car.userData.headlight = spot;
+    }
+
+    // Rain: streaks in a box that follows the camera
+    const drops = 2600;
+    const rp = new Float32Array(drops * 6);
+    const rr = rng(3);
+    for (let i = 0; i < drops; i++) {
+      const x = (rr() - 0.5) * 80;
+      const y = rr() * 40;
+      const z = (rr() - 0.5) * 80;
+      rp.set([x, y, z, x + 0.15, y - 1.1, z], i * 6);
+    }
+    const rgeo = new THREE.BufferGeometry();
+    rgeo.setAttribute("position", new THREE.Float32BufferAttribute(rp, 3));
+    this.rain = new THREE.LineSegments(rgeo, new THREE.LineBasicMaterial({ color: 0xaec4dc, transparent: true, opacity: 0.45, fog: false }));
+    this.rain.frustumCulled = false;
+    scene.add(this.rain);
+    this.roadMat = scene.children.find((m) => m.material?.map === T.asphalt)?.material;
 
     // Focus overlays: sensor rays, A* line, target ring
     this.rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, fog: false }));
@@ -529,6 +672,77 @@ export class World {
 
     this.setLights(0);
     this.camState.tvIndex = -1;
+    this.renderPass.scene = scene;
+    this.setAtmosphere(this.atmosphere);
+  }
+
+  // Ground height: zero near the circuit, rolling hills further out, back to zero at the edge
+  heightAt(x, z, cx, cz, size) {
+    const [, lat] = this.track.project(x, z);
+    const d = Math.abs(lat);
+    const near = this.track.halfWidth + 30;
+    const k = clamp((d - near) / 90, 0, 1);
+    if (k === 0) return 0;
+    const edge = clamp((size / 2 - Math.max(Math.abs(x - cx), Math.abs(z - cz))) / 120, 0, 1);
+    const n = Math.sin(x * 0.011) * Math.cos(z * 0.013) + 0.6 * Math.sin(x * 0.027 + z * 0.019 + 1.3) + 0.35 * Math.cos(x * 0.051 - z * 0.043);
+    return k * k * (3 - 2 * k) * edge * (10 + n * 9);
+  }
+
+  setAtmosphere({ time = "day", rain = false } = {}) {
+    this.atmosphere = { time, rain };
+    if (!this.scene) return;
+    const A = ATMOSPHERES[time] || ATMOSPHERES.day;
+    const top = new THREE.Color(A.top);
+    const hor = new THREE.Color(A.horizon);
+    if (rain) {
+      const grey = new THREE.Color(time === "night" ? "#0b0f18" : "#7d8794");
+      top.lerp(grey, 0.75);
+      hor.lerp(grey, 0.7);
+    }
+    const p = this.sky.geometry.attributes.position;
+    const c = this.sky.geometry.attributes.color;
+    for (let i = 0; i < p.count; i++) {
+      const k = clamp(p.getY(i) / 2000, 0, 1) ** 0.6;
+      const col = hor.clone().lerp(top, k);
+      c.setXYZ(i, col.r, col.g, col.b);
+    }
+    c.needsUpdate = true;
+    this.scene.fog.color.copy(hor);
+    this.scene.fog.near = rain ? 40 : 220;
+    this.scene.fog.far = rain ? 420 : 1500;
+    this.renderer.setClearColor(hor);
+    this.hemi.color.set(A.hemiSky);
+    this.hemi.groundColor.set(A.hemiGround);
+    this.hemi.intensity = A.hemiI * (rain ? 0.8 : 1);
+    this.sun.color.set(A.sun);
+    this.sun.intensity = A.sunI * (rain ? 0.25 : 1);
+    this.sunOffset.set(...A.sunDir);
+    this.sunDisc.material.color.set(A.disc);
+    this.sunDisc.visible = !rain;
+    this.sunDisc.scale.setScalar(time === "night" ? 90 : 260);
+    this.stars.visible = time === "night" && !rain;
+    this.hillMat.color.set(A.hills);
+    this.lampHeads.material.emissiveIntensity = time === "night" ? 4 : time === "sunset" ? 1.5 : 0;
+    this.renderer.toneMappingExposure = A.exposure;
+    this.bloom.strength = A.bloom;
+    for (const car of this.cars.values()) {
+      car.userData.headlight.intensity = A.headlights * (rain ? 1.5 : 1) + (rain ? 8 : 0);
+      car.userData.lampMat.emissiveIntensity = A.headlights || rain ? 3 : 0;
+    }
+    this.rain.visible = rain;
+    if (this.roadMat) {
+      this.roadMat.roughness = rain ? 0.35 : 0.92;
+      this.roadMat.metalness = rain ? 0.25 : 0;
+      this.roadMat.color.set(rain ? 0x9aa0a8 : 0xffffff);
+    }
+  }
+
+  setQuality(q) {
+    this.quality = q;
+    this.renderer.setPixelRatio(q === "low" ? 1 : Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = q !== "low";
+    this.scene?.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    this.resizeForce = true;
   }
 
   bounds() {
@@ -563,6 +777,39 @@ export class World {
     this.obstacleCount = obs.length;
   }
 
+  // Ghost cars replay a recorded run: [{ name, color, trace: [[x, y, h], ...] }]
+  setGhosts(list) {
+    for (const g of this.ghosts || []) this.scene.remove(g.mesh);
+    this.ghosts = list.map((g) => {
+      const mesh = makeCar(g.color, g.number ?? 0);
+      mesh.traverse((o) => {
+        if (o.material) {
+          o.material = o.material.clone();
+          o.material.transparent = true;
+          o.material.opacity = 0.35;
+          o.material.depthWrite = false;
+        }
+        o.castShadow = false;
+      });
+      this.scene.add(mesh);
+      return { ...g, mesh };
+    });
+  }
+
+  placeGhosts(raceT) {
+    for (const g of this.ghosts || []) {
+      const f = raceT / (1 / 30);
+      const i = Math.min(g.trace.length - 1, Math.floor(f));
+      const a = g.trace[Math.max(0, i)];
+      const b = g.trace[Math.min(g.trace.length - 1, i + 1)];
+      if (!a) { g.mesh.visible = false; continue; }
+      const t = f - Math.floor(f);
+      g.mesh.visible = true;
+      g.mesh.position.set(lerp(a[0], b[0], t), 0, lerp(a[1], b[1], t));
+      g.mesh.rotation.y = -lerpAngle(a[2], b[2], t);
+    }
+  }
+
   setLights(n) {
     this.lightBulbs?.forEach((b, i) => { b.material.emissiveIntensity = i < n ? 4 : 0; });
   }
@@ -571,8 +818,11 @@ export class World {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const c = this.renderer.domElement;
-    if (c.width !== Math.round(w * this.renderer.getPixelRatio()) || c.height !== Math.round(h * this.renderer.getPixelRatio())) {
+    if (this.resizeForce || c.width !== Math.round(w * this.renderer.getPixelRatio()) || c.height !== Math.round(h * this.renderer.getPixelRatio())) {
+      this.resizeForce = false;
       this.renderer.setSize(w, h, false);
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
       this.camera.aspect = w / Math.max(1, h);
       this.camera.updateProjectionMatrix();
     }
@@ -608,15 +858,17 @@ export class World {
       for (const w of u.wheels) w.rotation.z = u.spin;
       for (const pv of u.pivots) pv.rotation.y = -p.steer;
       const braking = r.last && r.last.final.brake > 0.3;
-      u.rain.material.emissiveIntensity = braking ? 3 : 0.4;
+      u.rain.material.emissiveIntensity = braking ? 3 : this.atmosphere.rain ? 2.2 : 0.4;
       if (r.last && r.last.final.brake > 0.55 && p.v > 8 && !r.respawn) this.emitSkid(car, p);
     }
 
     for (const ev of race.events.splice(0)) {
       if (ev.type === "crash") this.burst(ev.x, ev.y);
       if (ev.type === "drop") this.burst(ev.x, ev.y, 0xffffff);
+      if (ev.type === "contact") this.burst(ev.x, ev.y, 0xffd27a);
     }
     this.updateEffects(dt);
+    this.placeGhosts(race.raceT);
     this.updateOverlays(focus, pose(focus), opts.sensors);
     this.updateCamera(focus, pose(focus), dt, opts);
 
@@ -626,7 +878,20 @@ export class World {
     this.sun.target.position.copy(tgt);
     this.sunDisc.position.copy(this.camera.position).add(this.sunOffset.clone().normalize().multiplyScalar(1700));
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.rain.visible) {
+      const rp = this.rain.geometry.attributes.position;
+      const fall = 30 * dt;
+      for (let i = 0; i < rp.count; i += 2) {
+        let y = rp.getY(i) - fall;
+        if (y < 0) y += 40;
+        rp.setY(i, y);
+        rp.setY(i + 1, y - 1.1);
+      }
+      rp.needsUpdate = true;
+      this.rain.position.set(this.camera.position.x, this.camera.position.y - 20, this.camera.position.z);
+    }
+    if (this.quality === "low") this.renderer.render(this.scene, this.camera);
+    else this.composer.render(dt);
     this.placeLabels(race, pose);
   }
 

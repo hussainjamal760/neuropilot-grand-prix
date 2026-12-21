@@ -8,11 +8,12 @@ export const STEER_RATE = 2.0;
 export const ACCELERATION_RATE = 8.0;
 export const BRAKING_MAX = 14.0;
 export const DRAG = 0.002;
-export const V_MAX = 30.0;
+export const V_MAX = 40.0;
 export const WHEELBASE = 2.5;
 export const TRACK_WIDTH = 12.0;
 export const HALF_TRACK_WIDTH = TRACK_WIDTH / 2;
 export const CAR_COLLISION_RADIUS = 1.2;
+const WET_LATERAL_LIMIT = 14.0; // m/s^2 at grip 1; rain uses grip 0.72
 
 export const RAY_ANGLES = [-90, -45, -20, 0, 20, 45, 90].map((d) => (d * Math.PI) / 180);
 export const MAX_RAY_DISTANCE = 50.0;
@@ -34,16 +35,24 @@ export class Car {
     this.heading = heading;
     this.velocity = 0;
     this.steerAngle = 0;
+    if (this.grip === undefined) this.grip = 1; // 1 = the trained physics; below 1 = wet road (game only)
   }
   update(steerCmd, throttleCmd, brakeCmd, dt = DT) {
     const steerTarget = steerCmd * MAX_STEER;
     const maxDelta = STEER_RATE * dt;
     this.steerAngle += clip(steerTarget - this.steerAngle, -maxDelta, maxDelta);
 
-    const accel = throttleCmd * ACCELERATION_RATE - brakeCmd * BRAKING_MAX - DRAG * this.velocity ** 2;
+    const g = this.grip;
+    const accel = throttleCmd * ACCELERATION_RATE * (g === 1 ? 1 : 0.5 + 0.5 * g) - brakeCmd * BRAKING_MAX * g - DRAG * this.velocity ** 2;
     this.velocity = clip(this.velocity + accel * dt, 0, V_MAX);
 
-    const angularVelocity = (this.velocity / WHEELBASE) * Math.tan(this.steerAngle);
+    let angularVelocity = (this.velocity / WHEELBASE) * Math.tan(this.steerAngle);
+    if (g !== 1 && this.velocity > 1) {
+      // On a wet road the tyres give up past a lateral limit and the car understeers
+      const maxYaw = (WET_LATERAL_LIMIT * g) / this.velocity;
+      this.sliding = Math.abs(angularVelocity) > maxYaw;
+      angularVelocity = clip(angularVelocity, -maxYaw, maxYaw);
+    } else this.sliding = false;
     this.heading = wrapAngle(this.heading + angularVelocity * dt);
     this.x += this.velocity * Math.cos(this.heading) * dt;
     this.y += this.velocity * Math.sin(this.heading) * dt;

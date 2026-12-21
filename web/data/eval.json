@@ -4,28 +4,28 @@
   "obstacles": 6,
   "summary": {
     "Pure RL (PPO)": {
-      "lap_completion": 0.18,
-      "crash_rate": 0.72,
-      "off_track_rate": 0.1,
-      "mean_lap_time": 24.88148148148148,
-      "mean_progress": 0.5887760480516325,
+      "lap_completion": 0.1,
+      "crash_rate": 0.84,
+      "off_track_rate": 0.06,
+      "mean_lap_time": 17.326666666666664,
+      "mean_progress": 0.502480087809856,
       "intervention_rate": 0.0
     },
     "Rules only": {
       "lap_completion": 0.94,
       "crash_rate": 0.06,
       "off_track_rate": 0.0,
-      "mean_lap_time": 33.90283687943263,
-      "mean_progress": 0.9766278942998211,
-      "intervention_rate": 0.2588123824881691
+      "mean_lap_time": 33.33829787234043,
+      "mean_progress": 0.9766439151732793,
+      "intervention_rate": 0.26396276696565885
     },
     "NeuroPilot (hybrid)": {
-      "lap_completion": 0.96,
-      "crash_rate": 0.04,
+      "lap_completion": 0.94,
+      "crash_rate": 0.06,
       "off_track_rate": 0.0,
-      "mean_lap_time": 30.48402777777778,
-      "mean_progress": 0.9867908360612941,
-      "intervention_rate": 0.4719650054721603
+      "mean_lap_time": 26.797163120567376,
+      "mean_progress": 0.981221202017403,
+      "intervention_rate": 0.5328050675774696
     }
   }
 }

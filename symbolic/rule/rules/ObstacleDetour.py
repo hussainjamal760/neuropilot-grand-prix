@@ -11,13 +11,17 @@ from symbolic.rule.Strategy import Strategy
 # Gain that turns the heading we want versus the heading we have into steering
 K_HEADING_TRACK = 2.2
 DETOUR_LOOKAHEAD = 5.0
-DETOUR_THROTTLE_MAX = 0.55  # metres used to convert a lateral target into a heading
+DETOUR_THROTTLE_MAX = 0.55
+# Above this speed a swerve runs wide: brake while detouring (needed since V_MAX went to 40 m/s)
+DETOUR_SPEED_MAX = 24.0
 
 
 def steerToLateralTarget(sensorReading: SensorReading, targetLateral: float) -> float:
     """Steer toward a lateral offset on the track, with curvature feed-forward."""
     feedForward = math.atan(WHEELBASE * sensorReading.curvatureOfRoad) / MAX_STEER
-    desiredHeadingError = math.atan2(targetLateral - sensorReading.lateralOffset, DETOUR_LOOKAHEAD)
+    # Look further ahead when fast, so the swerve does not overshoot (no change below 20 m/s)
+    lookahead = max(DETOUR_LOOKAHEAD, 0.25 * sensorReading.speed)
+    desiredHeadingError = math.atan2(targetLateral - sensorReading.lateralOffset, lookahead)
     steer = feedForward + K_HEADING_TRACK * (desiredHeadingError - sensorReading.headingError)
     return max(-1.0, min(1.0, steer))
 
@@ -46,6 +50,9 @@ def ObstacleDetourAction(
             targetLateral, path = plan
             decision.steerOverride = steerToLateralTarget(sensorReading, targetLateral)
             decision.throttleMax = DETOUR_THROTTLE_MAX
+            if sensorReading.speed > DETOUR_SPEED_MAX:
+                decision.throttleMax = 0.0
+                decision.brakeMin = min(1.0, (sensorReading.speed - DETOUR_SPEED_MAX) / 10.0)
             decision.explanation.append(f"A* detour to lateral {targetLateral:+.1f} m")
             if racingEnvironment is not None:
                 racingEnvironment.last_plan = path

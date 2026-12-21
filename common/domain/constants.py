@@ -10,7 +10,7 @@ BRAKING_MAX = 14.0 # Max braking rate
 
 DRAG = 0.002 # AERODYNAMIC DRAG
 
-V_MAX= 30.0  # Max speed 
+V_MAX= 40.0  # Max speed 
 
 WHEELBASE = 2.5 # Distance between front and rear wheel
 

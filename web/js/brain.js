@@ -435,7 +435,7 @@ const sideBias = (f, s, mag) => {
 
 function steerToLateral(s, target) {
   const ff = Math.atan(WHEELBASE * s.curvatureOfRoad) / MAX_STEER;
-  const desired = Math.atan2(target - s.lateralOffset, 5.0);
+  const desired = Math.atan2(target - s.lateralOffset, Math.max(5.0, 0.25 * s.speed)); // look further ahead when fast
   return clip(ff + 2.2 * (desired - s.headingError), -1, 1);
 }
 
@@ -488,6 +488,11 @@ export const RULES = [
       if (plan) {
         d.steerOverride = steerToLateral(s, plan.target);
         d.throttleMax = 0.55;
+        if (s.speed > 24.0) {
+          // Too fast to swerve cleanly: brake while detouring
+          d.throttleMax = 0.0;
+          d.brakeMin = Math.min(1.0, (s.speed - 24.0) / 10.0);
+        }
         d.note = `A* line ${plan.target >= 0 ? "right" : "left"} ${Math.abs(plan.target).toFixed(1)} m`;
         ctx.plan = plan;
       }
@@ -572,17 +577,23 @@ export function shield(p, d) {
 }
 
 // integration/rule_driver.py
-export function ruleDriver(s) {
-  const ff = Math.atan(WHEELBASE * s.curvatureOfRoad) / MAX_STEER;
-  const fb = -0.35 * (s.lateralOffset / Math.max(s.halfWidth, 1e-6)) - 1.6 * s.headingError;
-  const steer = clip(ff + fb, -1, 1);
-  const k = Math.abs(s.curvatureOfRoad);
-  const cap = 0.8 * V_MAX;
-  const vt = k < 1e-4 ? cap : Math.min(cap, Math.sqrt(5.0 / k));
-  if (s.speed < vt) return { steer, throttle: Math.min(1, 0.3 + (vt - s.speed) / 4), brake: 0 };
-  if (s.speed > vt + 1.5) return { steer, throttle: 0, brake: Math.min(1, (s.speed - vt) / 8) };
-  return { steer, throttle: 0.25, brake: 0 };
+export const DRIVER_DEFAULTS = { kOffset: 0.35, kHeading: 1.6, aLat: 5.0, cap: 0.8 };
+
+// The line-follower with its gains as parameters (the game can tune or evolve them)
+export function makeRuleDriver(g = DRIVER_DEFAULTS) {
+  return (s) => {
+    const ff = Math.atan(WHEELBASE * s.curvatureOfRoad) / MAX_STEER;
+    const fb = -g.kOffset * (s.lateralOffset / Math.max(s.halfWidth, 1e-6)) - g.kHeading * s.headingError;
+    const steer = clip(ff + fb, -1, 1);
+    const k = Math.abs(s.curvatureOfRoad);
+    const cap = g.cap * V_MAX;
+    const vt = k < 1e-4 ? cap : Math.min(cap, Math.sqrt(g.aLat / k));
+    if (s.speed < vt) return { steer, throttle: Math.min(1, 0.3 + (vt - s.speed) / 4), brake: 0 };
+    if (s.speed > vt + 1.5) return { steer, throttle: 0, brake: Math.min(1, (s.speed - vt) / 8) };
+    return { steer, throttle: 0.25, brake: 0 };
+  };
 }
+export const ruleDriver = makeRuleDriver();
 
 // ---- PPO actor (rl/export_policy.py) ---------------------------------------
 

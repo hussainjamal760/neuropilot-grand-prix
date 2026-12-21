@@ -22,12 +22,12 @@ export const fmt = (t) => {
   return m ? `${m}:${s}` : `${t.toFixed(2)}s`;
 };
 
-export function createRace({ spec, policy, mode, laps, onSay }) {
+export function createRace({ spec, policy, mode, laps, onSay, contact = true, grip = 1, driver = null, entrants = null, names = {} }) {
   const track = new Track(spec.controlPoints);
   const obstacles = spec.obstacles.map((o) => [...o]);
   const race = {
     track, obstacles, segments: track.segments.concat(obstacleSegments(obstacles)),
-    mode, laps, phase: "grid", raceT: 0, racers: [], dropped: 0,
+    mode, laps, contact, grip, phase: "grid", raceT: 0, racers: [], dropped: 0, contacts: 0,
     input: { steer: 0, throttle: 0, brake: 0 },
     events: [], // { type: "crash" | "drop" | "finish", x, y, id }
   };
@@ -38,6 +38,7 @@ export function createRace({ spec, policy, mode, laps, onSay }) {
     const lat = slot % 2 === 0 ? -2.5 : 2.5;
     const [x, y, h] = track.pointAt(track.totalLength - back, lat);
     const car = new Car(x, y, h);
+    car.grip = grip;
     const [s0] = track.project(x, y);
     return {
       ...d, car, prevS: s0, progress: -back, lap: 0, lapStart: 0, bestLap: null,
@@ -47,16 +48,20 @@ export function createRace({ spec, policy, mode, laps, onSay }) {
     };
   }
 
-  const list = mode === "human" ? [HUMAN, ...DRIVERS] : DRIVERS;
+  const all = [HUMAN, ...DRIVERS];
+  const list = (entrants ? entrants.map((id) => all.find((d) => d.id === id)) : mode === "human" ? all : DRIVERS)
+    .map((d) => (names[d.id] ? { ...d, ...names[d.id] } : d));
   race.racers = list.map((d, i) => makeRacer(d, i));
 
   // Compute a racer's action and keep everything the glass box shows
   race.think = (r, dryRun = false) => {
-    const s = readSensors(r.car, track, race.segments);
+    // With contact on, the rules can see the other cars; the network keeps the input it was trained on (no cars)
+    const opponents = race.contact ? race.racers.filter((o) => o !== r && !o.retired && o.respawn <= 0).map((o) => o.car) : null;
+    const s = readSensors(r.car, track, race.segments, opponents);
     let proposed;
-    if (r.id === "rules") proposed = ruleDriver(s);
+    if (r.id === "rules") proposed = (driver || ruleDriver)(s);
     else if (r.id === "human") proposed = { ...race.input };
-    else proposed = decodeAction(policy(observation(s)));
+    else proposed = decodeAction(policy(observation({ ...s, opponentGapInMeter: null, opponentClosingSpeed: 0 })));
     // Every car is evaluated by the rules, so the panel can show what pure RL ignores
     const out = decide(s, proposed, r.ctx);
     let final = proposed;
@@ -139,6 +144,8 @@ export function createRace({ spec, policy, mode, laps, onSay }) {
     }
     const a = race.think(r);
     r.car.update(a.steer, a.throttle, a.brake);
+    const pt = [Math.round(r.car.x * 100) / 100, Math.round(r.car.y * 100) / 100, Math.round(r.car.heading * 1000) / 1000];
+    (r.trace ||= []).push(pt);
     if (!r.finished) r.steps++;
     const [s, lat] = track.project(r.car.x, r.car.y);
     r.progress += track.signedProgress(r.prevS, s);
@@ -158,6 +165,11 @@ export function createRace({ spec, policy, mode, laps, onSay }) {
     const lapsDone = Math.floor(r.progress / track.totalLength);
     if (!r.finished && lapsDone > r.lap && r.progress > 0) {
       const lapTime = race.raceT - r.lapStart;
+      const lapTrace = r.trace || [];
+      r.trace = [];
+      if (r.bestLap === null || lapTime < r.bestLap) r.bestTrace = lapTrace;
+      race.events.push({ type: "lap", id: r.id, time: lapTime, trace: lapTrace, clean: r.crashes + r.offs === (r.lapIncidents ?? 0) });
+      r.lapIncidents = r.crashes + r.offs;
       r.lap = lapsDone;
       r.lapStart = race.raceT;
       if (r.bestLap === null || lapTime < r.bestLap) r.bestLap = lapTime;
@@ -183,9 +195,46 @@ export function createRace({ spec, policy, mode, laps, onSay }) {
   };
 
   let lastLeader = null;
+  // Wheel-to-wheel contact: cars push apart and the one behind loses speed
+  function resolveContact() {
+    const live = race.racers.filter((r) => !r.retired && r.respawn <= 0);
+    const minD = 2 * CAR_COLLISION_RADIUS;
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i].car;
+        const b = live[j].car;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d >= minD || d < 1e-6) continue;
+        const push = (minD - d) / 2;
+        a.x -= (dx / d) * push;
+        a.y -= (dy / d) * push;
+        b.x += (dx / d) * push;
+        b.y += (dy / d) * push;
+        const [behind, ahead] = live[i].progress < live[j].progress ? [live[i], live[j]] : [live[j], live[i]];
+        const hit = Math.max(0, behind.car.velocity - ahead.car.velocity);
+        behind.car.velocity *= 0.7;
+        ahead.car.velocity *= 0.95;
+        if (race.raceT - (behind.lastContact ?? -9) > 1.5) {
+          race.contacts++;
+          race.events.push({ type: "contact", x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+          if (hit > 3 || race.raceT - (race.lastContactSay ?? -9) > 8) {
+            race.lastContactSay = race.raceT;
+            say(`Contact: ${behind.name} runs into the back of ${ahead.name}${hit > 3 ? ` at ${(hit * 3.6).toFixed(0)} km/h closing speed` : ""}.`);
+          }
+        }
+        behind.lastContact = race.raceT;
+      }
+    }
+  }
+
   race.tick = () => {
     race.raceT += DT;
     for (const r of race.racers) stepRacer(r);
+    if (race.contact) resolveContact();
+    // Every tick of every car, for ghosts (index = tick number)
+    for (const r of race.racers) if (!r.finished && !r.retired) (r.full ||= []).push([Math.round(r.car.x * 100) / 100, Math.round(r.car.y * 100) / 100, Math.round(r.car.heading * 1000) / 1000]);
     const leader = race.order()[0];
     if (lastLeader && leader.id !== lastLeader && !leader.finished) say(`${leader.name} takes the lead.`);
     lastLeader = leader.id;
