@@ -1,5 +1,5 @@
 // NeuroPilot Grand Prix 3D: boot, race loop, HUD, glass-box panel, input and sound.
-import { DT, V_MAX } from "./sim.js";
+import { DT, V_MAX, MAX_STEER, WHEELBASE } from "./sim.js";
 import { makePolicy, fuzzyBrake, RULES, FACT_NAMES, makeRuleDriver, DRIVER_DEFAULTS } from "./brain.js";
 import { createRace, fmt, DRIVERS, HUMAN } from "./race.js";
 import { World } from "./world3d.js";
@@ -82,6 +82,7 @@ function aiGhostTrace(spec) {
 }
 
 function setupRace() {
+  stick = 0;
   const spec = currentSpec();
   const trial = state.mode === "timetrial";
   const names = state.evolved ? { rules: { name: "Evolved", what: "A line-follower that learned this circuit by evolution in your browser, shielded by the rules." } } : {};
@@ -410,11 +411,23 @@ function pose(r) {
   return { x: a.x + (b.x - a.x) * alpha, y: a.y + (b.y - a.y) * alpha, h: lerpAngle(a.h, b.h, alpha), v: a.v + (b.v - a.v) * alpha, steer: a.steer + (b.steer - a.steer) * alpha };
 }
 
-function humanInput() {
+// Keyboard and touch steering. A key is all-or-nothing, so the wheel is turned in gradually
+// and the most the wheel can turn shrinks with speed: at 144 km/h full lock would spin the car
+// in a few metres, so the player gets the angle that holds about 1.2 g of cornering instead.
+const HUMAN_LAT_ACCEL = 12; // m/s^2
+const STEER_IN = 2.6; // stick units per second when turning in (~0.4 s to the limit)
+const STEER_OUT = 6.0; // faster back to centre when the key is released
+let stick = 0;
+function humanInput(dt) {
   const k = (...names) => names.some((n) => keys.has(n));
   const inp = state.race.input;
   const target = (k("ArrowLeft", "a", "A", "tLeft") ? -1 : 0) + (k("ArrowRight", "d", "D", "tRight") ? 1 : 0);
-  inp.steer = clip(inp.steer + (target - inp.steer) * 0.35, -1, 1);
+  const rate = target === 0 || Math.sign(target) !== Math.sign(stick) ? STEER_OUT : STEER_IN;
+  stick += clip(target - stick, -rate * dt, rate * dt);
+  const car = state.race.racers.find((r) => r.id === "human")?.car;
+  const v = car ? car.velocity : 0;
+  const limit = v < 1 ? 1 : clip(Math.atan((HUMAN_LAT_ACCEL * WHEELBASE) / (v * v)) / MAX_STEER, 0.04, 1);
+  inp.steer = clip(stick, -1, 1) * limit;
   inp.throttle = k("ArrowUp", "w", "W", "tGas") ? 1 : 0;
   inp.brake = k("ArrowDown", "s", "S", " ", "tBrake") ? 1 : 0;
 }
@@ -451,7 +464,7 @@ function frame(now) {
         say("Lights out and away we go.");
       }
     } else if (state.phase === "racing") {
-      if (state.mode !== "watch") humanInput();
+      if (state.mode !== "watch") humanInput(dt);
       acc += dt * state.speed;
       let n = 0;
       while (acc >= DT && n < 40) {
