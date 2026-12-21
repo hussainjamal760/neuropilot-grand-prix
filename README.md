@@ -2,8 +2,8 @@
 
 A neuro-symbolic autonomous racing agent. A PPO neural network drives; a rule
 engine with fuzzy logic and an A* planner checks every action before it reaches
-the car. The project ships with a browser game, **NeuroPilot Grand Prix**, where
-the three drivers race on circuits none of them trained on and a live panel shows
+the car. The project ships with a 3D browser game, **NeuroPilot Grand Prix** (three.js),
+where the three drivers race on circuits none of them trained on and a live panel shows
 what each one is thinking.
 
 ## Play the game
@@ -14,8 +14,9 @@ python -m http.server 8000
 ```
 
 Then open http://localhost:8000. Pick **Watch the AI race** or **Race the AI
-yourself** (arrow keys or WASD, touch buttons on phones). Click a car to open its
-glass box: the controls it chose, the network's raw proposal, which of the 13
+yourself** (arrow keys or WASD, touch buttons on phones). Switch between chase,
+cockpit, trackside and helicopter cameras with the buttons or **C**. Click a car to
+follow it in the glass box: the controls it chose, the network's raw proposal, which of the 13
 rules fired and why, the fuzzy corner-brake memberships and the facts the rules
 can see. Click the road to drop a tyre stack in front of the cars.
 
@@ -56,7 +57,7 @@ fuzzy/         corner-brake and collision-risk fuzzy controllers (scikit-fuzzy)
 planning/      A*: car-frame planner and a track-frame (Frenet) detour planner
 integration/   safety shield, rule-only driver, hybrid agent
 rl/            PPO training, evaluation, export of the policy and tracks for the web
-web/           the browser game (plain ES modules, no build step)
+web/           the 3D browser game (plain ES modules and a vendored three.js, no build step)
 tests/         pytest suite
 ```
 
