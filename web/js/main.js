@@ -6,6 +6,7 @@ import { World } from "./world3d.js";
 import { openEditor, loadCustomTracks, deleteCustomTrack } from "./editor.js";
 import { initBoard, recordTime, standings, isShared, myName, setMyName } from "./board.js";
 import { commentator, STYLE_KNOBS, PRESETS, styleFromWords, styleFromClaude, applyStyle, evolve } from "./lab.js";
+import { drawNet, drawCurve } from "./netviz.js";
 
 const $ = (id) => document.getElementById(id);
 const clip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -21,12 +22,18 @@ const FACT_LABEL = {
   headingMisaligned: "misaligned", clearRoad: "clear road",
 };
 const CAMERAS = [["chase", "Chase"], ["cockpit", "Cockpit"], ["tv", "Trackside"], ["heli", "Helicopter"]];
+const SPEEDS = [1, 2, 4];
+const TABS = ["net", "rules", "fuzzy", "facts"];
+// Training moments, coloured from untrained red to fully trained NeuroPilot purple
+const STAGE_COLORS = ["#e8453c", "#ee6a35", "#f28c2e", "#f2b02a", "#c9c22f", "#7fc64a", "#3fb7a0", "#3b8fe0", "#5a62e8", "#7a3cf0"];
+const stepsLabel = (t) => (t === 0 ? "Untrained" : t < 1e6 ? `${Math.round(t / 1000)}k steps` : `${(t / 1e6).toFixed(1)}M steps`);
 
 const state = {
   tracks: [], policy: null, evalData: null,
   trackIndex: 1, circuit: "c1", mode: "watch", laps: 2, speed: 1, camera: "chase", focus: "hybrid", muted: false, sensors: true,
   time: "day", rain: false, quality: "auto", contact: true, claude: false, voice: false, lang: "English",
   driverGenes: { ...DRIVER_DEFAULTS }, evolved: null, style: null,
+  screen: "home", tab: "net", learning: null, learnDrivers: null,
   phase: "loading", // loading | grid | lights | racing | done
   lightsT: 0, race: null, log: [],
 };
@@ -85,13 +92,14 @@ function setupRace() {
   stick = 0;
   const spec = currentSpec();
   const trial = state.mode === "timetrial";
+  const learn = state.mode === "learn" && state.learnDrivers;
   const names = state.evolved ? { rules: { name: "Evolved", what: "A line-follower that learned this circuit by evolution in your browser, shielded by the rules." } } : {};
   state.race = createRace({
-    spec, policy: state.policy, mode: trial ? "human" : state.mode, laps: state.laps, onSay: say,
-    contact: state.contact && !trial, grip: state.rain ? 0.72 : 1, entrants: trial ? ["human"] : null,
-    driver: makeRuleDriver(state.evolved || state.driverGenes), names,
+    spec, policy: state.policy, mode: trial ? "human" : learn ? "watch" : state.mode, laps: learn ? 1 : state.laps, onSay: say,
+    contact: state.contact && !trial && !learn, grip: state.rain ? 0.72 : 1, entrants: trial ? ["human"] : null,
+    driver: makeRuleDriver(state.evolved || state.driverGenes), names, drivers: learn ? state.learnDrivers : null,
   });
-  if (!state.race.racers.some((r) => r.id === state.focus)) state.focus = state.mode === "watch" ? "hybrid" : "human";
+  if (!state.race.racers.some((r) => r.id === state.focus)) state.focus = defaultFocus();
   world.build(state.race, $("tags"));
   world.setAtmosphere({ time: state.time, rain: state.rain });
   state.ghostInfo = null;
@@ -108,22 +116,30 @@ function setupRace() {
   acc = 0;
   state.phase = "grid";
   state.log = [];
-  say(`${spec.name}: ${Math.round(state.race.track.totalLength)} m, ${spec.obstacles.length} tyre stacks on the road, ${state.laps} lap${state.laps > 1 ? "s" : ""}${state.rain ? ", wet track" : ""}.`);
+  const laps = learn ? 1 : state.laps;
+  say(`${spec.name}: ${Math.round(state.race.track.totalLength)} m, ${spec.obstacles.length} tyre stacks on the road, ${laps} lap${laps > 1 ? "s" : ""}${state.rain ? ", wet track" : ""}.`);
   const gi = state.ghostInfo;
-  showBanner(spec.name, trial
-    ? `Time trial. Beat the ghosts: NeuroPilot ${gi?.ai ? fmt(gi.ai) : "did not finish"}${gi?.mine ? `, your best ${fmt(gi.mine)}` : ""}.`
-    : state.mode === "human" ? "You start from pole. Arrow keys or WASD to drive."
-      : `Three drivers, one network, one set of rules${state.contact ? ", and they can touch" : ""}. Press Start race.`, false, true);
+  showBanner(learn ? "Watch it learn" : spec.name, learn
+    ? "Ten copies of the same network, saved at ten moments of its training, race one lap with no rules to protect them. Early copies barely know where the road is."
+    : trial ? `Time trial. Beat the ghosts: NeuroPilot ${gi?.ai ? fmt(gi.ai) : "did not finish"}${gi?.mine ? `, your best ${fmt(gi.mine)}` : ""}.`
+      : state.mode === "human" ? "You start from pole. Arrow keys or WASD to drive."
+        : `Three drivers, one network, one set of rules${state.contact ? ", and they can touch" : ""}.`, false, true);
+  document.body.classList.toggle("learn", !!learn);
+  if (learn) renderLearn();
   renderBoard();
   world.setLights(0);
   buildMinimap();
   renderTower();
   renderBrain();
-  $("start").textContent = "Start race";
+}
+
+function defaultFocus() {
+  if (state.mode === "learn" && state.learnDrivers) return state.learnDrivers.at(-1).id;
+  return state.mode === "watch" ? "hybrid" : "human";
 }
 
 function startLights() {
-  if (state.phase === "done" || !state.race) setupRace();
+  if (state.phase !== "grid" || !state.race) setupRace();
   state.phase = "lights";
   state.lightsT = 0;
   showBanner("", "", true, false);
@@ -159,6 +175,7 @@ function showBanner(text, sub, lights, cta) {
   $("bannerSub").textContent = sub;
   $("bannerSub").hidden = !sub;
   $("bannerStart").hidden = !cta;
+  if (cta) $("bannerStart").textContent = "Start race";
 }
 
 function finishRace() {
@@ -166,6 +183,14 @@ function finishRace() {
   const o = state.race.order();
   const human = state.race.racers.find((r) => r.id === "human");
   let sub = o.map((r, i) => `P${i + 1} ${r.name}${r.finished ? "" : r.retired ? " (retired)" : " (DNF)"}`).join(", ");
+  if (state.mode === "learn") {
+    const done = o.filter((r) => r.finished);
+    const first = done.length ? done.reduce((a, b) => (a.trainT < b.trainT ? a : b)) : null;
+    showBanner(done.length ? `${done.length} of ${o.length} finished` : "Nobody finished",
+      first ? `The least trained copy to finish a lap had ${stepsLabel(first.trainT).replace("Untrained", "no training")}. Copies before that had not yet learned to stay on the road past the tyre stacks.` : "Try another circuit: this one is hard for a network with no rules.", false, true);
+    $("bannerStart").textContent = "Race again";
+    return;
+  }
   if (state.mode === "timetrial") {
     if (human.finished) {
       const t = human.finishT;
@@ -176,8 +201,9 @@ function finishRace() {
       const vsAI = gi.ai ? (t < gi.ai ? `${(gi.ai - t).toFixed(2)}s faster than NeuroPilot` : `${(t - gi.ai).toFixed(2)}s behind NeuroPilot`) : "NeuroPilot did not finish here";
       if (!state.rain && !currentSpec().custom) recordTime(ttKey(), t).then(renderBoard);
       showBanner(fmt(t), `${vsAI}. ${clean ? "Clean run." : `${human.crashes + human.offs} incident${human.crashes + human.offs > 1 ? "s" : ""}.`}${prevGhost ? ` Previous best ${fmt(prevGhost.time)}.` : ""}`, false, false);
-    } else showBanner("Run over", "Three incidents end a time trial. Try again.", false, false);
-    $("start").textContent = "Try again";
+    } else showBanner("Run over", "Three incidents end a time trial.", false, true);
+    $("bannerStart").textContent = "Try again";
+    $("bannerStart").hidden = false;
     return;
   }
   if (human && human.finished) {
@@ -186,8 +212,8 @@ function finishRace() {
     if (!best || human.finishT < best) save({ [key]: human.finishT });
     sub += `. Your time ${fmt(human.finishT)}${best ? `, best ${fmt(Math.min(best, human.finishT))}` : ""}.`;
   }
-  showBanner(`${o[0].name} wins`, sub, false, false);
-  $("start").textContent = "Race again";
+  showBanner(`${o[0].name} wins`, sub, false, true);
+  $("bannerStart").textContent = "Race again";
 }
 
 function loadGhost(key) {
@@ -326,37 +352,93 @@ function renderBrain() {
   const r = race.racers.find((x) => x.id === state.focus);
   if (!r || !r.last) return;
   const l = r.last;
+  const isNet = !!l.acts;
+  const shielded = r.id === "hybrid" || r.id === "rules";
   $("bColor").style.background = r.color;
   $("bName").textContent = r.name;
   $("bWhat").textContent = r.what;
-  const shielded = r.id === "hybrid" || r.id === "rules";
-  $("bStrategy").textContent = r.id === "rl" ? "No shield" : STRATEGY[l.out.decision.strategy] || "Cruise";
-  $("bStrategy").dataset.alert = String(r.id !== "rl" && l.out.decision.strategy !== "CRUISE");
-  const ghost = r.id === "hybrid";
-  $("bControls").innerHTML =
-    bar("Steer", l.final.steer, ghost ? l.proposed.steer : null, true) +
-    bar("Throttle", l.final.throttle, ghost ? l.proposed.throttle : null, false) +
-    bar("Brake", l.final.brake, ghost ? l.proposed.brake : null, false);
-  $("bLegend").textContent = r.id === "hybrid"
-    ? `Bar: what the car does. Tick: what the network asked for. The shield has changed ${(100 * r.shieldSteps / Math.max(1, r.steps)).toFixed(0)}% of steps.`
-    : r.id === "rl" ? "The network's raw output, driven as is. Lit rules are warnings it does not hear."
-      : r.id === "rules" ? "A hand-written line-follower proposes; the rules shield it."
-        : "Your inputs. Lit rules are what the shield would do for you.";
+  $("bStrategy").textContent = shielded || r.id === "human" ? STRATEGY[l.out.decision.strategy] || "Cruise" : "No shield";
+  $("bStrategy").dataset.alert = String(shielded && l.out.decision.strategy !== "CRUISE");
 
-  const active = new Map(l.out.notes);
-  $("bRules").innerHTML = RULES.map((rule) => {
-    const on = active.has(rule.id);
-    const note = on && active.get(rule.id) ? `<small>${active.get(rule.id)}${shielded ? "" : " (ignored)"}</small>` : "";
-    return `<li class="${on ? "on" : ""}"><b>${rule.id}</b><span>${rule.name}${note}</span><span class="num">${rule.priority}</span></li>`;
-  }).join("");
-
-  const fz = fuzzyBrake(l.s.speed, l.s.curvatureOfRoad);
-  const rows = (v) => Object.keys(v).map((k) => bar(k.replace(/([A-Z])/g, " $1").toLowerCase(), v[k], null, false)).join("");
-  $("bFuzzy").innerHTML =
-    `<div><div class="bars">${rows(fz.speed)}</div><p class="legend">Speed ${l.s.speed.toFixed(1)} m/s</p></div>` +
-    `<div><div class="bars">${rows(fz.curve)}</div><p class="legend">Curve ${Math.abs(l.s.curvatureOfRoad).toFixed(3)} rad/m</p></div>` +
-    `<div class="wide"><div class="bars">${bar("brake out", fz.value, null, false)}</div></div>`;
+  if (state.tab === "net") {
+    drawNet($("net"), isNet
+      ? { acts: l.acts, layers: (r.policy || state.policy).layers, proposed: l.proposed, final: shielded ? l.final : null }
+      : { empty: r.id === "human" ? "You are the driver: no network here." : "Rules only: a hand-written line-follower, no network." });
+    $("netLegend").innerHTML = isNet
+      ? `<b class="pos">Lilac</b> pushes a neuron up, <b class="neg">amber</b> pushes it down. Lines are the strongest signals this frame; brighter nodes fire harder.${r.id === "hybrid" ? ` Yellow numbers are the rules overriding it; so far they changed the answer on ${(100 * r.shieldSteps / Math.max(1, r.steps)).toFixed(0)}% of steps.` : ""}`
+      : "Pick NeuroPilot or Pure RL in the timing tower to see a network think.";
+    return;
+  }
+  if (state.tab === "rules") {
+    const ghost = r.id === "hybrid";
+    $("bControls").innerHTML =
+      bar("Steer", l.final.steer, ghost ? l.proposed.steer : null, true) +
+      bar("Throttle", l.final.throttle, ghost ? l.proposed.throttle : null, false) +
+      bar("Brake", l.final.brake, ghost ? l.proposed.brake : null, false);
+    $("bLegend").textContent = r.id === "hybrid"
+      ? "Bar: what the car does. Tick: what the network asked for."
+      : shielded ? "A hand-written line-follower proposes; the rules shield it."
+        : r.id === "human" ? "Your inputs. Lit rules are what the shield would do for you."
+          : "The network's raw output, driven as is. Lit rules are warnings it does not hear.";
+    const active = new Map(l.out.notes);
+    $("bRules").innerHTML = RULES.map((rule) => {
+      const on = active.has(rule.id);
+      const note = on && active.get(rule.id) ? `<small>${active.get(rule.id)}${shielded ? "" : " (ignored)"}</small>` : "";
+      return `<li class="${on ? "on" : ""}"><b>${rule.id}</b><span>${rule.name}${note}</span><span class="num">${rule.priority}</span></li>`;
+    }).join("");
+    return;
+  }
+  if (state.tab === "fuzzy") {
+    const fz = fuzzyBrake(l.s.speed, l.s.curvatureOfRoad);
+    const rows = (v) => Object.keys(v).map((k) => bar(k.replace(/([A-Z])/g, " $1").toLowerCase(), v[k], null, false)).join("");
+    $("bFuzzy").innerHTML =
+      `<div><h3>Speed ${(l.s.speed * 3.6).toFixed(0)} km/h</h3><div class="bars">${rows(fz.speed)}</div></div>` +
+      `<div><h3>Curve ${Math.abs(l.s.curvatureOfRoad).toFixed(3)}</h3><div class="bars">${rows(fz.curve)}</div></div>` +
+      `<div class="wide"><h3>Corner brake</h3><div class="bars">${bar("brake", fz.value, null, false)}</div></div>`;
+    return;
+  }
   $("bFacts").innerHTML = FACT_NAMES.map((f) => `<span class="${l.out.facts[f] ? "on" : ""}">${FACT_LABEL[f]}</span>`).join("");
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  for (const t of TABS) {
+    const btn = $(`tab-${t}`);
+    btn.setAttribute("aria-selected", String(t === tab));
+    btn.tabIndex = t === tab ? 0 : -1;
+    $(btn.getAttribute("aria-controls")).hidden = t !== tab;
+  }
+  if (state.race) renderBrain();
+}
+
+// ---- Watch it learn -------------------------------------------------------------------
+async function loadLearning() {
+  if (state.learning) return state.learning;
+  const d = await fetch("data/learning.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!d) return null;
+  state.learning = d;
+  state.learnDrivers = d.snapshots.map((snap, i) => ({
+    id: `t${snap.t}`, name: stepsLabel(snap.t), color: STAGE_COLORS[i % STAGE_COLORS.length], number: i,
+    trainT: snap.t, policy: makePolicy(snap),
+    what: snap.t === 0 ? "Random weights: the network before its first lesson. No rules, no shield." : `The network after ${stepsLabel(snap.t)} of practice. No rules, no shield: only what it has learned so far.`,
+  }));
+  return d;
+}
+
+function renderLearn() {
+  const d = state.learning;
+  if (!d || state.mode !== "learn") return;
+  const focus = state.learnDrivers.find((x) => x.id === state.focus) || state.learnDrivers.at(-1);
+  const marks = d.snapshots.map((snap, i) => ({ t: snap.t, value: snap.progress, color: STAGE_COLORS[i % STAGE_COLORS.length] }));
+  drawCurve($("curve"), d.curve, marks, focus.trainT);
+  $("learnSub").textContent = `share of a lap driven on ${d.tracks} unseen circuits`;
+  const chips = $("learnChips");
+  if (chips.childElementCount !== d.snapshots.length) {
+    chips.innerHTML = state.learnDrivers.map((x) => `<button type="button" data-id="${x.id}" aria-pressed="false"><i style="background:${x.color}"></i>${x.name.replace(" steps", "")}</button>`).join("");
+  }
+  for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.id === focus.id));
+  const snap = d.snapshots.find((x) => x.t === focus.trainT);
+  $("learnNote").textContent = `${focus.name}: ${snap.progress < 0.01 ? "barely gets off the grid: it has not learned to drive yet" : `on average drives ${Math.round(snap.progress * 100)}% of the way round a circuit it has never seen before it crashes or runs off`}. Faint line: the reward it was chasing during training.`;
 }
 
 // ---- Engine sound -----------------------------------------------------------------
@@ -432,6 +514,7 @@ function humanInput(dt) {
   inp.brake = k("ArrowDown", "s", "S", " ", "tBrake") ? 1 : 0;
 }
 
+const driving = () => state.mode === "human" || state.mode === "timetrial";
 let lastT = performance.now();
 let uiT = 0;
 // Auto quality: if the frame rate stays low for three seconds, drop bloom, shadows and resolution
@@ -464,7 +547,7 @@ function frame(now) {
         say("Lights out and away we go.");
       }
     } else if (state.phase === "racing") {
-      if (state.mode !== "watch") humanInput(dt);
+      if (driving()) humanInput(dt);
       acc += dt * state.speed;
       let n = 0;
       while (acc >= DT && n < 40) {
@@ -480,8 +563,10 @@ function frame(now) {
       alpha = 1;
     }
     const focus = race.racers.find((r) => r.id === state.focus) || race.racers[0];
+    const home = state.screen === "home";
     world.cameraMode = state.camera === "heli" ? "chase" : state.camera;
-    world.render(race, focus.id, pose, dt, { sensors: state.sensors, overview: state.camera === "heli" });
+    world.render(race, focus.id, pose, dt, { sensors: state.sensors && !home, overview: home || state.camera === "heli" });
+    if (home) { requestAnimationFrame(frame); return; }
     const fp = pose(focus);
     renderGauge(focus, fp);
     drawMinimap(pose);
@@ -493,6 +578,7 @@ function frame(now) {
       uiT = 0;
       renderTower();
       renderBrain();
+      if (state.mode === "learn") renderLearn();
     }
   }
   requestAnimationFrame(frame);
@@ -532,33 +618,114 @@ async function renderDistilled() {
   $("distilledRules").innerHTML = d.rules.map((r) => `<li><span>When ${escapeHtml(r.when)}</span><b>${escapeHtml(r.then.replace("the network ", ""))}</b><small>${Math.round(r.share * 100)}% of states, ${Math.round(r.purity * 100)}% agree</small></li>`).join("");
 }
 
-// ---- Input -------------------------------------------------------------------------
+// ---- Screens and navigation ---------------------------------------------------------
+function setScreen(screen) {
+  state.screen = screen;
+  document.body.dataset.screen = screen;
+  if (screen === "home") {
+    showBanner("", "", false, false);
+    document.body.classList.remove("learn", "human-mode");
+    if (state.race && state.phase !== "grid") setupHomeScene();
+  }
+}
+
+// The lobby shows the chosen circuit from the helicopter, cars waiting on the grid
+function setupHomeScene() {
+  const mode = state.mode;
+  state.mode = "watch";
+  setupRace();
+  state.mode = mode;
+  showBanner("", "", false, false);
+  document.body.classList.remove("learn");
+}
+
+async function go(target) {
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  if (target === "lab") { renderStyle(); $("lab").showModal(); return; }
+  if (target === "editor") {
+    openEditor({ dialog: $("editor"), onUse: (spec) => { state.circuit = spec.id; fillCircuits(); persist(); if (state.screen === "home") setupHomeScene(); else setupRace(); } });
+    return;
+  }
+  if (target === "learn" && !(await loadLearning())) {
+    alert("The training snapshots are not bundled with this build.");
+    return;
+  }
+  state.mode = target;
+  state.focus = defaultFocus();
+  document.body.classList.toggle("human-mode", driving());
+  if (driving()) setCamera("chase");
+  persist();
+  setScreen("race");
+  setupRace();
+  $("race").focus({ preventScroll: true });
+}
+
+function openPanel(name) {
+  if (name === "settings") openSettings();
+  else if (name === "how") $("how").showModal();
+  else if (name === "board") { renderBoard(); $("board").showModal(); }
+}
+
 function setFocus(id) {
   state.focus = id;
   persist();
   renderTower();
   renderBrain();
+  renderLearn();
 }
 function setCamera(id) {
   state.camera = id;
-  for (const b of $("cams").children) b.setAttribute("aria-pressed", String(b.dataset.cam === id));
+  $("camLabel").textContent = CAMERAS.find(([c]) => c === id)[1];
+  persist();
+}
+function setSpeed(v) {
+  state.speed = v;
+  $("speedLabel").textContent = `${v}×`;
   persist();
 }
 function setMuted(m) {
   state.muted = m;
   $("mute").setAttribute("aria-pressed", String(m));
-  $("mute").textContent = m ? "Sound off" : "Sound on";
-  if (!m && state.phase !== "loading") audio.start();
+  $("muteIcon").setAttribute("href", m ? "#i-mute" : "#i-sound");
+  $("mute").title = m ? "Sound is off" : "Sound is on";
+  if (!m && state.phase !== "loading" && state.screen === "race") audio.start();
   persist();
+}
+function setBrain(open) {
+  document.body.classList.toggle("brain-closed", !open);
+  if (open && state.race) renderBrain();
+}
+
+function openSettings() {
+  $("setQuality").value = state.quality;
+  $("setContact").checked = state.contact;
+  $("setClaude").checked = state.claude;
+  $("setVoice").checked = state.voice;
+  $("setLang").value = state.lang;
+  $("claudeNote").textContent = commentator.available()
+    ? "Claude watches the race and writes a line every few seconds. The first time, you are asked to allow it."
+    : "Claude commentary works when this page is opened on claude.ai. The built-in commentary still runs.";
+  $("setClaude").disabled = !commentator.available();
+  $("setVoice").disabled = !commentator.voiceAvailable();
+  $("settings").showModal();
+}
+
+function rebuildAfterSetup() {
+  if (state.screen === "home") setupHomeScene();
+  else if (state.phase !== "racing" && state.phase !== "lights") setupRace();
+  else say("This change applies from the next race.");
 }
 
 function bindInput() {
   addEventListener("keydown", (e) => {
-    if (e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey) return;
-    const driving = state.mode !== "watch" && state.phase === "racing";
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key) && driving) e.preventDefault();
+    if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
+    if (document.querySelector("dialog[open]")) return;
+    const drivingNow = driving() && state.phase === "racing";
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key) && drivingNow) e.preventDefault();
     keys.add(e.key);
-    if (e.key >= "1" && e.key <= "4") {
+    if (state.screen !== "race") return;
+    if (e.key === "Escape") { setScreen("home"); return; }
+    if (e.key >= "1" && e.key <= "9") {
       const r = state.race?.order()[Number(e.key) - 1];
       if (r) setFocus(r.id);
     }
@@ -566,8 +733,7 @@ function bindInput() {
       const i = CAMERAS.findIndex(([id]) => id === state.camera);
       setCamera(CAMERAS[(i + 1) % CAMERAS.length][0]);
     }
-    if (e.key === "v" || e.key === "V") setCamera(state.camera === "heli" ? "chase" : "heli");
-    if ((e.key === "Enter") && (state.phase === "grid" || state.phase === "done") && e.target === document.body) startLights();
+    if ((e.key === "Enter") && (state.phase === "grid" || state.phase === "done") && (e.target === document.body || e.target === canvas)) startLights();
   });
   addEventListener("keyup", (e) => keys.delete(e.key));
   addEventListener("blur", () => keys.clear());
@@ -576,12 +742,27 @@ function bindInput() {
     b.addEventListener("pointerdown", (e) => { e.preventDefault(); keys.add(id); b.setPointerCapture(e.pointerId); });
     for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => keys.delete(id));
   }
+
+  // Navigation
+  document.addEventListener("click", (e) => {
+    const g = e.target.closest("[data-go]");
+    if (g) { go(g.dataset.go); return; }
+    const o = e.target.closest("[data-open]");
+    if (o) openPanel(o.dataset.open);
+  });
+  $("menuBtn").addEventListener("click", () => setScreen("home"));
+
+  // Race view
   $("tower").addEventListener("click", (e) => {
     const row = e.target.closest("[data-id]");
     if (row) setFocus(row.dataset.id);
   });
+  $("learnChips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-id]");
+    if (b) setFocus(b.dataset.id);
+  });
   canvas.addEventListener("click", (e) => {
-    if (!state.race || state.phase === "loading") return;
+    if (!state.race || state.phase === "loading" || state.screen !== "race") return;
     const hit = world.pick(e.clientX, e.clientY);
     if (!hit) return;
     if (hit.id) setFocus(hit.id);
@@ -590,27 +771,38 @@ function bindInput() {
   $("dropAhead").addEventListener("click", () => {
     if (state.race && state.phase === "racing") state.race.dropAhead(state.focus, 26);
   });
-  const go = () => { startLights(); $("start").textContent = "Restart"; };
-  $("start").addEventListener("click", go);
-  $("bannerStart").addEventListener("click", go);
-  $("cams").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-cam]");
-    if (b) setCamera(b.dataset.cam);
+  $("start").addEventListener("click", () => { setupRace(); });
+  $("bannerStart").addEventListener("click", () => startLights());
+  $("camBtn").addEventListener("click", () => {
+    const i = CAMERAS.findIndex(([id]) => id === state.camera);
+    setCamera(CAMERAS[(i + 1) % CAMERAS.length][0]);
   });
+  $("speedBtn").addEventListener("click", () => setSpeed(SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length]));
   $("mute").addEventListener("click", () => setMuted(!state.muted));
   $("sensors").addEventListener("click", () => {
     state.sensors = !state.sensors;
     $("sensors").setAttribute("aria-pressed", String(state.sensors));
     persist();
   });
-  const setBrain = (open) => {
-    document.body.classList.toggle("brain-closed", !open);
-    $("brainToggle").setAttribute("aria-expanded", String(open));
-  };
-  $("brainToggle").addEventListener("click", () => setBrain(true));
+  $("brainOpen").addEventListener("click", () => setBrain(true));
   $("brainClose").addEventListener("click", () => setBrain(false));
-  $("mode").addEventListener("change", (e) => { state.mode = e.target.value; document.body.classList.toggle("human-mode", state.mode !== "watch"); state.focus = state.mode === "watch" ? "hybrid" : "human"; if (state.mode !== "watch") setCamera("chase"); persist(); setupRace(); });
-  $("trackSel").addEventListener("change", (e) => { state.circuit = e.target.value; $("deleteTrack").hidden = !currentSpec().custom; persist(); setupRace(); });
+
+  // Brain tabs, with arrow keys between them
+  const tablist = document.querySelector("[role=tablist]");
+  tablist.addEventListener("click", (e) => {
+    const t = e.target.closest("[role=tab]");
+    if (t) setTab(t.id.slice(4));
+  });
+  tablist.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const i = TABS.indexOf(state.tab);
+    const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    setTab(next);
+    $(`tab-${next}`).focus();
+  });
+
+  // Race setup on the home screen
+  $("trackSel").addEventListener("change", (e) => { state.circuit = e.target.value; $("deleteTrack").hidden = !currentSpec().custom; persist(); rebuildAfterSetup(); });
   $("deleteTrack").addEventListener("click", () => {
     const spec = currentSpec();
     if (!spec.custom) return;
@@ -618,30 +810,15 @@ function bindInput() {
     state.circuit = "c1";
     fillCircuits();
     persist();
-    setupRace();
+    rebuildAfterSetup();
   });
+  $("laps").addEventListener("change", (e) => { state.laps = Number(e.target.value); persist(); rebuildAfterSetup(); });
+  $("setTime").addEventListener("change", (e) => { state.time = e.target.value; world.setAtmosphere({ time: state.time, rain: state.rain }); persist(); });
+  $("setWeather").addEventListener("change", (e) => { state.rain = e.target.value === "rain"; world.setAtmosphere({ time: state.time, rain: state.rain }); persist(); rebuildAfterSetup(); });
 
   // Settings dialog
-  const settingsIds = ["setTime", "setWeather", "setQuality", "setContact", "setClaude", "setVoice", "setLang"];
-  $("openSettings").addEventListener("click", () => {
-    $("setTime").value = state.time;
-    $("setWeather").value = state.rain ? "rain" : "dry";
-    $("setQuality").value = state.quality;
-    $("setContact").checked = state.contact;
-    $("setClaude").checked = state.claude;
-    $("setVoice").checked = state.voice;
-    $("setLang").value = state.lang;
-    $("claudeNote").textContent = commentator.available()
-      ? "Claude watches the race and writes a line every few seconds. The first time, you are asked to allow it."
-      : "Claude commentary works when this page is opened on claude.ai. The built-in commentary still runs.";
-    $("setClaude").disabled = !commentator.available();
-    $("setVoice").disabled = !commentator.voiceAvailable();
-    $("settings").showModal();
-  });
-  for (const id of settingsIds) $(id).addEventListener("change", () => {
-    const rebuild = state.rain !== ($("setWeather").value === "rain") || state.contact !== $("setContact").checked;
-    state.time = $("setTime").value;
-    state.rain = $("setWeather").value === "rain";
+  for (const id of ["setQuality", "setContact", "setClaude", "setVoice", "setLang"]) $(id).addEventListener("change", () => {
+    const rebuild = state.contact !== $("setContact").checked;
     state.quality = $("setQuality").value;
     state.contact = $("setContact").checked;
     state.claude = $("setClaude").checked && commentator.available();
@@ -652,20 +829,11 @@ function bindInput() {
     commentator.language = state.lang;
     if (!state.voice) commentator.stop();
     world.setQuality(state.quality === "low" ? "low" : "high");
-    world.setAtmosphere({ time: state.time, rain: state.rain });
     persist();
-    if (rebuild && state.phase !== "racing" && state.phase !== "lights") setupRace();
-    else if (rebuild) say("Weather and contact changes apply from the next race.");
+    if (rebuild) rebuildAfterSetup();
   });
 
-  // Track editor
-  $("openEditor").addEventListener("click", () => openEditor({
-    dialog: $("editor"),
-    onUse: (spec) => { state.circuit = spec.id; fillCircuits(); persist(); setupRace(); },
-  }));
-
   // AI lab: style
-  $("openLab").addEventListener("click", () => { renderStyle(); $("lab").showModal(); });
   for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => setStyle(PRESETS[b.dataset.preset], b.dataset.preset === "default" ? "Back to the trained settings." : `Preset: ${b.textContent}.`));
   $("styleForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -682,7 +850,7 @@ function bindInput() {
   // AI lab: evolution
   let stopEvo = null;
   $("evoStart").addEventListener("click", () => {
-    if (stopEvo) { stopEvo(); stopEvo = null; $("evoStart").textContent = "Start training"; return; }
+    if (stopEvo) { stopEvo(); stopEvo = null; $("evoStart").textContent = "Start evolving"; return; }
     const spec = currentSpec();
     const gens = [];
     $("evoChart").replaceChildren();
@@ -700,29 +868,23 @@ function bindInput() {
       },
       onDone: (d) => {
         stopEvo = null;
-        $("evoStart").textContent = "Train again";
+        $("evoStart").textContent = "Evolve again";
         if (d.error) { $("evoStatus").textContent = d.error; return; }
         $("evoRace").disabled = !d.score.time;
-        if (!d.score.time) $("evoStatus").textContent += " It never finished a clean lap; train again.";
+        if (!d.score.time) $("evoStatus").textContent += " It never finished a clean lap; evolve again.";
       },
     });
   });
   $("evoRace").addEventListener("click", () => {
     state.evolved = state.evoBest;
-    $("lab").close();
-    if (state.mode !== "watch") { state.mode = "watch"; $("mode").value = "watch"; document.body.classList.remove("human-mode"); }
-    setupRace();
+    go("watch");
     say("The evolved driver takes the place of Rules only, still shielded by the 13 rules.");
   });
-  $("evoReset").addEventListener("click", () => { state.evolved = null; setupRace(); $("lab").close(); });
+  $("evoReset").addEventListener("click", () => { state.evolved = null; $("lab").close(); rebuildAfterSetup(); });
 
   $("boardName").value = myName();
   $("boardName").addEventListener("change", (e) => setMyName(e.target.value.trim()));
   for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
-  $("laps").addEventListener("change", (e) => { state.laps = Number(e.target.value); persist(); setupRace(); });
-  $("speed").addEventListener("change", (e) => { state.speed = Number(e.target.value); persist(); });
-  // Keep the speed menu honest if the speed is changed from outside (tests, restored state)
-  setInterval(() => { if ($("speed").value !== String(state.speed)) $("speed").value = String(state.speed); }, 500);
   document.addEventListener("visibilitychange", () => { if (audio.ctx) document.hidden ? audio.ctx.suspend() : audio.ctx.resume(); });
 }
 
@@ -763,13 +925,6 @@ function persist() {
 }
 window.claude?.hot?.snapshot?.(() => hotState);
 
-// Overlays sit just under the top bar, whose height depends on how its controls wrap
-const topRO = new ResizeObserver(() => {
-  const wide = matchMedia("(min-width: 901px)").matches;
-  document.querySelector(".stage").style.setProperty("--top", wide ? `${$("topbar").offsetHeight - 10}px` : "0px");
-});
-topRO.observe($("topbar"));
-
 // ---- Boot ----------------------------------------------------------------------------
 async function boot(restored) {
   showBanner("Loading the circuit…", "", false, false);
@@ -789,7 +944,7 @@ async function boot(restored) {
   const pref = { ...saved(), ...(restored || {}) };
   // First visit opens on circuit 2, a typical one where pure RL crashes
   state.circuit = typeof pref.circuit === "string" ? pref.circuit : `c${clip(Number(pref.trackIndex ?? 1) || 0, 0, state.tracks.length - 1)}`;
-  state.mode = ["human", "timetrial"].includes(pref.mode) ? pref.mode : "watch";
+  state.mode = "watch";
   state.time = ["day", "sunset", "night"].includes(pref.time) ? pref.time : "day";
   state.rain = !!pref.rain;
   state.quality = ["auto", "high", "low"].includes(pref.quality) ? pref.quality : "auto";
@@ -809,18 +964,21 @@ async function boot(restored) {
   state.muted = !!pref.muted;
   state.sensors = pref.sensors !== false;
   fillCircuits();
-  $("mode").value = state.mode;
   $("laps").value = String(state.laps);
-  $("speed").value = String(state.speed);
-  $("cams").innerHTML = CAMERAS.map(([id, label]) => `<button type="button" data-cam="${id}" aria-pressed="${id === state.camera}">${label}</button>`).join("");
+  $("setTime").value = state.time;
+  $("setWeather").value = state.rain ? "rain" : "dry";
   $("sensors").setAttribute("aria-pressed", String(state.sensors));
-  document.body.classList.toggle("human-mode", state.mode !== "watch");
-  if (matchMedia("(max-width: 900px)").matches) document.body.classList.add("brain-closed");
-  $("brainToggle").setAttribute("aria-expanded", String(!document.body.classList.contains("brain-closed")));
+  setCamera(state.camera);
+  setSpeed(state.speed);
+  if (matchMedia("(max-width: 1100px) and (min-width: 901px)").matches) document.body.classList.add("brain-closed");
   setMuted(state.muted);
   persist();
   bindInput();
-  setupRace();
+  setTab("net");
+  state.mode = "watch";
+  setScreen("home");
+  setupHomeScene();
+  loadLearning();
   renderResults();
   renderDistilled();
   // NeuroPilot's time on each built-in circuit joins the leaderboard (computed lazily, one at a time)

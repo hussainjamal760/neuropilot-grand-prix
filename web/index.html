@@ -5,57 +5,88 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuroPilot Grand Prix</title>
 <link rel="artifact-thumbnail" href="thumb.jpg">
-<meta name="claude:search" content="A 3D browser racing game (three.js) where three AI drivers race open-wheel cars at up to 144 km/h on generated circuits with hills, grandstands, floodlights and tyre stacks, by day, sunset, night or rain: a pure reinforcement-learning policy, a rules-only driver and NeuroPilot, a neuro-symbolic hybrid whose rules shield the network. A glass-box panel shows the rules firing. Race the AI, run time trials against ghost cars, draw your own circuit, tune the rules with a sentence, watch a driver evolve, or hear Claude commentate.">
+<meta name="claude:search" content="A 3D browser racing game (three.js) where AI drivers race open-wheel cars at up to 144 km/h on generated circuits, by day, night or rain: a pure reinforcement-learning network, a rules-only driver and NeuroPilot, a neuro-symbolic hybrid whose rules shield the network. A live view draws the neural network firing every frame, and Watch it learn races ten snapshots from 2 million training steps. Race the AI, run time trials against ghosts, draw circuits, tune the rules with a sentence or hear Claude commentate.">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700;800&family=Saira:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
-  color-scheme:light dark;
-  --bg:light-dark(#f5f6f7,#17191c);
-  --panel:light-dark(#ffffff,#212428);
-  --ink:light-dark(#16181b,#eef0f2);
-  --muted:light-dark(#5b6169,#a3a9b1);
-  --line:light-dark(#dde0e4,#33373d);
+  color-scheme:dark;
+  --ink:#eef0f2;--muted:#a3a9b1;--faint:#7d848c;
   --kerb:#d7262b;
-  --hero:light-dark(#6a2ee8,#9b6bff);
-  --hero-soft:light-dark(#efe8ff,#2c2442);
   --rl:#e8453c;--rules:#2c6be0;--hybrid:#7a3cf0;--human:#f2c230;
-  --glass:rgba(16,18,21,.78);
-  --glass-line:rgba(255,255,255,.14);
+  --lilac:#b48cff;--amber:#ff9a3c;
+  --glass:rgba(16,18,21,.8);--glass-line:rgba(255,255,255,.14);
+  --sheet:#1b1e22;--field:#2a2e34;--field-line:#3d434a;
   --font:"Saira",system-ui,sans-serif;
   --display:"Saira Condensed","Arial Narrow",system-ui,sans-serif;
+  --pad:16px;--brainW:400px;
 }
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--font);overflow-x:clip}
+html,body{margin:0;height:100%}
+body{background:#101215;color:var(--ink);font:16px/1.5 var(--font);overflow:hidden}
 h1,h2,h3{font-family:var(--display);line-height:1.05;margin:0}
-button,select{font:600 15px/1 var(--font);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer}
-button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid var(--hero);outline-offset:2px}
-label{font-size:13px;display:flex;flex-direction:column;gap:3px}
+button,select,input{font:600 15px/1 var(--font);color:#fff;background:rgba(255,255,255,.08);border:1px solid var(--glass-line);border-radius:8px;min-height:44px;padding:0 14px}
+button{cursor:pointer}
+select option{color:#111}
+:focus-visible{outline:3px solid var(--lilac);outline-offset:2px}
+button[aria-pressed=true]{background:#fff;color:#16181b;border-color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+label{font-size:13px;display:flex;flex-direction:column;gap:4px;color:#c9ced4}
+.go{background:var(--hybrid)!important;border-color:var(--hybrid)!important;color:#fff!important;font:700 19px/1 var(--display);padding:0 22px}
+.glass{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--glass-line);border-radius:12px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
-/* The stage: a full-screen race with glass instruments on top */
-.stage{position:relative;height:100svh;min-height:560px;max-height:1100px;background:#9fc0dc;overflow:hidden;color:#fff;isolation:isolate}
+/* Stage: the 3D world fills the window; everything else floats on it */
+.stage{position:fixed;inset:0;display:flex;overflow:hidden;isolation:isolate}
+.viewport{position:relative;flex:1}
 #race{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
-.stage :is(button,select){background:rgba(255,255,255,.08);border-color:var(--glass-line);color:#fff}
-.stage select option{color:#111}
-.stage button[aria-pressed=true]{background:#fff;color:#16181b;border-color:#fff}
-.glass{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--glass-line);border-radius:10px}
-
-#topbar{position:absolute;inset:0 0 auto 0;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:end;justify-content:space-between;padding:12px 16px 22px;background:linear-gradient(rgba(10,12,14,.72),rgba(10,12,14,0));z-index:3}
-#topbar h1{font-size:clamp(26px,3vw,38px);font-weight:800;display:flex;align-items:center;gap:12px}
-#topbar h1::before{content:"";width:10px;height:30px;border-radius:2px;background:repeating-linear-gradient(var(--kerb) 0 6px,#fff 6px 12px)}
-.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
-.controls label{color:#c9ced4}
-button.go{background:var(--hybrid)!important;border-color:var(--hybrid)!important;color:#fff!important;font-family:var(--display);font-size:19px;font-weight:700;padding:0 20px}
-
 #tags{position:absolute;inset:0;pointer-events:none;z-index:1}
-.tag{position:absolute;left:0;top:0;font:700 14px/1 var(--display);padding:4px 7px 3px;border-radius:5px;background:rgba(16,18,21,.7);border-bottom:3px solid var(--c);white-space:nowrap;letter-spacing:.02em}
+.tag{position:absolute;left:0;top:0;font:700 14px/1 var(--display);padding:4px 7px 3px;border-radius:5px;background:rgba(16,18,21,.72);border-bottom:3px solid var(--c);white-space:nowrap;letter-spacing:.02em}
+body[data-screen=home] #tags{display:none}
 
-#tower{position:absolute;top:calc(var(--top,84px) + 12px);left:16px;padding:6px 0;min-width:240px;z-index:2}
+/* ---- Home ---- */
+#home{position:absolute;inset:0;z-index:5;display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);align-items:stretch;background:linear-gradient(90deg,rgba(10,11,13,.94) 0,rgba(10,11,13,.82) 460px,rgba(10,11,13,0) 820px);overflow:auto}
+body:not([data-screen=home]) #home{display:none}
+.home-main{padding:clamp(24px,5vh,56px) clamp(20px,4vw,56px);display:flex;flex-direction:column;gap:22px}
+.logo{font-size:clamp(44px,6vw,76px);font-weight:800;letter-spacing:-.01em;display:grid;grid-template-columns:auto 1fr;column-gap:16px;align-items:center}
+.logo::before{content:"";grid-row:span 2;width:12px;align-self:stretch;border-radius:3px;background:repeating-linear-gradient(var(--kerb) 0 12px,#fff 12px 24px)}
+.logo small{font:700 .42em/1.1 var(--display);color:var(--muted);letter-spacing:.04em}
+.pitch{margin:0;font-size:18px;color:#d5d9de;max-width:44ch}
+.start-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.start-row .go{min-height:56px;font-size:23px;padding:0 28px}
+.modes{display:grid;gap:2px;border-top:1px solid var(--glass-line);padding-top:10px}
+.modes button{all:unset;cursor:pointer;display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:11px 12px;border-radius:10px}
+.modes button:hover{background:rgba(255,255,255,.07)}
+.modes button:focus-visible{outline:3px solid var(--lilac)}
+.modes svg.i{width:24px;height:24px;grid-row:span 2;color:var(--lilac)}
+.modes b{font:700 22px/1.1 var(--display)}
+.modes span{grid-column:2;font-size:14px;color:var(--muted)}
+.modes em{grid-row:span 2;grid-column:3;font:600 12px/1 var(--font);font-style:normal;color:#16181b;background:var(--lilac);padding:5px 8px;border-radius:6px}
+.home-links{display:flex;flex-wrap:wrap;gap:8px}
+.home-links button{min-height:40px;font-size:14px}
+.setup{align-self:end;justify-self:end;margin:var(--pad);padding:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;width:min(420px,calc(100% - 2*var(--pad)))}
+.setup h2{grid-column:1/-1;font-size:20px}
+.setup .wide{grid-column:1/-1}
+.setup select{width:100%}
+.setup .row{display:flex;gap:8px;align-items:end}
+.setup .row label{flex:1}
+
+/* ---- Race HUD ---- */
+body[data-screen=home] .hud{display:none}
+#hudTop{position:absolute;top:var(--pad);left:var(--pad);right:var(--pad);display:flex;justify-content:space-between;align-items:start;gap:12px;z-index:3;pointer-events:none}
+#hudTop>*{pointer-events:auto}
+.left-col{display:grid;gap:10px;justify-items:start}
+#menuBtn{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 12px 0 8px;background:var(--glass);font-size:14px}
+#toolbar{display:flex;flex-wrap:wrap;gap:4px;padding:4px;justify-content:end}
+#toolbar button{display:flex;align-items:center;gap:7px;min-height:38px;padding:0 11px;font-size:14px;border-color:transparent;background:transparent}
+#toolbar button:hover{background:rgba(255,255,255,.1)}
+#toolbar button[aria-pressed=true]{background:#fff;color:#16181b}
+#toolbar .sep{width:1px;background:var(--glass-line);margin:6px 2px}
+#tower{padding:6px 0;min-width:250px;max-height:calc(100svh - 300px);overflow:auto}
 #towerRows{display:grid}
 #tower .clock{font:700 15px/1 var(--display);color:#c9ced4;padding:4px 12px 8px;display:flex;justify-content:space-between;border-bottom:1px solid var(--glass-line);margin-bottom:4px}
 #tower .clock b{color:#fff;font-variant-numeric:tabular-nums;font-size:17px}
@@ -65,57 +96,87 @@ button.go{background:var(--hybrid)!important;border-color:var(--hybrid)!importan
 #tower i{display:block;width:5px;height:20px;border-radius:2px}
 #tower small{font:500 13px var(--font);color:#c9ced4}
 #tower .gap{font-variant-numeric:tabular-nums}
+.learn #tower button{font-size:16px;padding:3px 12px}
 
-#hudRight{position:absolute;right:16px;bottom:16px;display:flex;gap:12px;align-items:end;z-index:2}
-.gauge{width:186px;padding:10px 12px 12px;display:grid;justify-items:center}
-.gauge svg{width:150px;height:130px;overflow:visible}
-.gauge .readout{margin-top:-86px;text-align:center;line-height:1}
-#kmh{font:800 50px/1 var(--display);font-variant-numeric:tabular-nums;display:block}
+#mini{position:absolute;left:var(--pad);bottom:var(--pad);width:170px;height:170px;z-index:2}
+#hudRight{position:absolute;right:var(--pad);bottom:var(--pad);z-index:2}
+.gauge{width:176px;padding:10px 12px 12px;display:grid;justify-items:center}
+.gauge svg{width:144px;height:124px;overflow:visible}
+.gauge .readout{margin-top:-82px;text-align:center;line-height:1}
+#kmh{font:800 48px/1 var(--display);font-variant-numeric:tabular-nums;display:block}
 .gauge .unit{font-size:12px;color:#c9ced4}
-.gauge .gearbox{display:flex;align-items:center;gap:12px;margin-top:18px}
+.gauge .gearbox{display:flex;align-items:center;gap:12px;margin-top:16px}
 #gear{font:800 26px/1 var(--display);width:34px;height:34px;display:grid;place-items:center;border:2px solid var(--glass-line);border-radius:6px}
 .pedal{width:8px;height:34px;background:rgba(255,255,255,.12);border-radius:3px;display:flex;align-items:end;overflow:hidden}
 .pedal b{display:block;width:100%;background:#2fd27a}
 .pedal.brake b{background:#ff4a4a}
 #gaugeName{font:700 15px/1 var(--display);margin-top:8px}
 
-#mini{position:absolute;left:16px;bottom:16px;width:180px;height:180px;z-index:2}
-#views{position:absolute;right:16px;top:calc(var(--top,84px) + 12px);display:grid;gap:8px;justify-items:end;z-index:2}
-#cams{display:flex;flex-wrap:wrap;gap:6px;justify-content:end}
-#views .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
-#views button{min-height:38px;padding:0 12px;font-size:14px}
-
-#ticker{position:absolute;left:212px;right:230px;bottom:16px;max-width:620px;padding:8px 14px;z-index:2;font-size:14px;line-height:1.45}
+#ticker{position:absolute;left:calc(170px + 2*var(--pad));right:calc(176px + 2*var(--pad));bottom:var(--pad);max-width:640px;margin-inline:auto;padding:8px 14px;z-index:2;font-size:14px;line-height:1.45}
 #ticker:empty{display:none}
 #ticker p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9aa1a9}
 #ticker p:first-child{color:#fff;font-weight:500}
+#ticker p.claude{color:#d2bcff}
+#ticker p.claude::before{content:"Claude  ";font-weight:600;color:var(--lilac)}
+.learn #ticker{display:none}
 
 #banner{position:absolute;inset:0;display:grid;place-items:center;z-index:4;pointer-events:none}
-#banner>div{padding:22px 30px;text-align:center;max-width:min(92%,640px);pointer-events:auto}
-#bannerText{display:block;font:800 clamp(34px,5vw,60px)/1 var(--display)}
-#bannerSub{display:block;color:#c9ced4;margin-top:8px;font-size:16px}
-#bannerStart{margin-top:16px;min-height:52px}
+#banner>div{padding:22px 30px;text-align:center;max-width:min(92%,620px);pointer-events:auto}
+#bannerText{display:block;font:800 clamp(34px,5vw,58px)/1 var(--display)}
+#bannerSub{display:block;color:#c9ced4;margin-top:10px;font-size:16px}
+#bannerStart{margin-top:18px;min-height:54px}
 .lights{display:flex;gap:12px;justify-content:center}
 .lights span{width:36px;height:36px;border-radius:50%;background:#3b0b0d;border:3px solid #0d0d0d}
 .lights span.on{background:#ff2b2b;box-shadow:0 0 22px #ff2b2b}
 
-/* Glass box drawer */
-#brain{position:absolute;top:calc(var(--top,84px) + 12px);right:16px;bottom:16px;width:min(370px,calc(100% - 32px));z-index:3;display:flex;flex-direction:column;overflow:hidden}
-.brain-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}
+#touch{position:absolute;left:0;right:0;bottom:var(--pad);display:none;justify-content:space-between;padding:0 var(--pad);pointer-events:none;z-index:3}
+#touch div{display:flex;gap:12px;pointer-events:auto}
+#touch button{width:70px;height:70px;border-radius:50%;background:rgba(16,18,21,.6);font-size:15px;touch-action:none;user-select:none;-webkit-user-select:none}
+.human-mode #touch{display:flex}
+@media (hover:hover) and (pointer:fine){.human-mode #touch{display:none}}
+.human-mode #dropAhead{display:none}
+
+/* Watch it learn: the timeline panel */
+#learnPanel{position:absolute;left:calc(170px + 2*var(--pad));right:calc(176px + 2*var(--pad));bottom:var(--pad);max-width:720px;margin-inline:auto;z-index:2;padding:10px 14px 12px;display:none;gap:8px}
+body:not(.brain-closed) #learnPanel{right:calc(var(--brainW) + 176px + 3*var(--pad))}
+body.learn[data-screen=race] #learnPanel{display:grid}
+#learnPanel h2{font-size:20px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+#learnPanel h2 small{font:500 13px var(--font);color:var(--muted)}
+#curve{width:100%;height:120px;display:block}
+#learnChips{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+#learnChips button{min-height:34px;padding:0 9px;font-size:13px;display:flex;gap:6px;align-items:center;white-space:nowrap}
+#learnChips i{width:8px;height:8px;border-radius:50%;display:block;flex:none}
+#learnNote{margin:0;font-size:13px;color:var(--muted)}
+
+/* ---- The AI brain panel ---- */
+#brain{position:relative;width:var(--brainW);flex:none;margin:var(--pad) var(--pad) var(--pad) 0;display:flex;flex-direction:column;overflow:hidden;z-index:3}
+body[data-screen=home] #brain,.brain-closed #brain{display:none}
+#brainOpen{display:none}
+.brain-closed #brainOpen{display:flex}
+.brain-head{display:flex;align-items:center;gap:10px;padding:12px 14px 8px}
 .brain-head h2{font-size:24px;display:flex;align-items:center;gap:8px;flex:1}
 .brain-head h2 i{width:10px;height:24px;border-radius:3px;display:block}
-.badge{font:600 13px/1 var(--font);padding:6px 9px;border-radius:6px;background:rgba(255,255,255,.1)}
+.badge{font:600 13px/1 var(--font);padding:6px 9px;border-radius:6px;background:rgba(255,255,255,.1);white-space:nowrap}
 .badge[data-alert=true]{background:var(--hybrid)}
-.brain-body{overflow:auto;padding:10px 14px 14px;display:grid;gap:14px;align-content:start}
-.brain-body h3{font-size:18px;margin-bottom:6px;color:#e4e7ea}
-.sub{color:#c9ced4;font-size:14px;margin:0}
+#brainClose{min-height:34px;padding:0 10px;font-size:14px}
+#bWhat{margin:0 14px 8px;color:#c9ced4;font-size:14px}
+[role=tablist]{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--glass-line)}
+[role=tab]{all:unset;cursor:pointer;padding:9px 10px 8px;font:600 14px/1 var(--font);color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-1px}
+[role=tab][aria-selected=true]{color:#fff;border-color:var(--lilac)}
+[role=tab]:focus-visible{outline:2px solid var(--lilac);outline-offset:-2px}
+.tabpanel{flex:1;overflow:auto;padding:12px 14px 14px;display:grid;gap:12px;align-content:start}
+#panelNet{grid-template-rows:minmax(0,1fr) auto;align-content:stretch}
+#net{width:100%;height:100%;min-height:300px;display:block}
+.legend{font-size:13px;color:#aeb4bb;margin:0}
+.legend b{font-weight:600}
+.legend .pos{color:var(--lilac)}.legend .neg{color:var(--amber)}
+.tabpanel h3{font-size:18px;color:#e4e7ea}
 .bars{display:grid;grid-template-columns:70px minmax(0,1fr) 44px;gap:6px 8px;align-items:center;font-size:14px}
 .meter{position:relative;height:12px;background:rgba(255,255,255,.1);border-radius:4px;overflow:hidden}
-.meter b{position:absolute;top:0;bottom:0;background:#b48cff;border-radius:4px}
-.meter u{position:absolute;top:-2px;bottom:-2px;width:3px;background:#fff;opacity:.8}
+.meter b{position:absolute;top:0;bottom:0;background:var(--lilac);border-radius:4px}
+.meter u{position:absolute;top:-2px;bottom:-2px;width:3px;background:#fff;opacity:.85}
 .meter em{position:absolute;top:0;bottom:0;left:50%;width:1px;background:#fff;opacity:.35}
 .num{font-variant-numeric:tabular-nums;text-align:right;font-size:14px}
-.legend{font-size:13px;color:#aeb4bb;margin:4px 0 0}
 ol.rules{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 ol.rules li{display:grid;grid-template-columns:34px minmax(0,1fr) 28px;gap:6px;font-size:14px;padding:3px 6px;border-radius:6px;color:#8d949c}
 ol.rules li.on{background:rgba(155,107,255,.28);color:#fff}
@@ -123,255 +184,256 @@ ol.rules li.on b{color:#d2bcff}
 ol.rules li span small{display:block;font-size:13px;color:#d2bcff}
 .facts{display:flex;flex-wrap:wrap;gap:4px}
 .facts span{font-size:13px;padding:2px 7px;border-radius:5px;border:1px solid var(--glass-line);color:#8d949c}
-.facts span.on{border-color:#b48cff;color:#fff;background:rgba(155,107,255,.28)}
+.facts span.on{border-color:var(--lilac);color:#fff;background:rgba(155,107,255,.28)}
 .fuzzy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .fuzzy .bars{grid-template-columns:62px minmax(0,1fr) 34px;font-size:13px}
 .fuzzy .wide{grid-column:1/-1}
-.fuzzy .wide .bars{grid-template-columns:62px minmax(0,1fr) 34px}
-#brainToggle{display:none}
-.brain-closed #brain{display:none}
-.brain-closed #brainToggle{display:block}
-body:not(.brain-closed) :is(#views,#hudRight){right:402px}
-body:not(.brain-closed) #ticker{right:604px}
-#brain .close{min-height:36px;padding:0 10px;font-size:14px}
 
-#touch{position:absolute;left:0;right:0;bottom:16px;display:none;justify-content:space-between;padding:0 16px;pointer-events:none;z-index:3}
-#touch div{display:flex;gap:12px;pointer-events:auto}
-#touch button{width:70px;height:70px;border-radius:50%;background:rgba(16,18,21,.6);font-size:15px;touch-action:none;user-select:none;-webkit-user-select:none}
-.human-mode #touch{display:flex}
-@media (hover:hover) and (pointer:fine){.human-mode #touch{display:none}}
-.human-mode #dropAhead{display:none}
-
-#ticker p.claude{color:#d2bcff}
-#ticker p.claude::before{content:"Claude  ";font-weight:600;color:#b48cff}
-
-/* Dialogs */
-dialog{border:0;padding:0;border-radius:14px;background:#1b1e22;color:#eef0f2;width:min(640px,calc(100% - 24px));max-height:calc(100svh - 24px)}
+/* ---- Dialogs ---- */
+dialog{border:0;padding:0;border-radius:14px;background:var(--sheet);color:var(--ink);width:min(640px,calc(100% - 24px));max-height:calc(100svh - 24px)}
+dialog.wide{width:min(980px,calc(100% - 24px))}
 dialog::backdrop{background:rgba(5,6,8,.6);backdrop-filter:blur(3px)}
-dialog :is(button,select,input){background:#2a2e34;border-color:#3d434a;color:#fff}
-dialog button.go{background:var(--hybrid);border-color:var(--hybrid)}
-dialog button:disabled{opacity:.45;cursor:not-allowed}
+dialog :is(button,select,input){background:var(--field);border-color:var(--field-line)}
+dialog button[aria-pressed=true]{background:#fff;color:#16181b}
 .dlg{padding:16px 18px 18px;display:grid;gap:14px}
-.dlg-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.dlg-head h2{font-size:28px}
-.dlg h3{font-size:20px;margin-bottom:6px}
-.dlg section{display:grid;gap:8px;border-top:1px solid #33373d;padding-top:12px}
-.dlg label{color:#c9ced4}
+.dlg-head{display:flex;justify-content:space-between;align-items:center;gap:12px;position:sticky;top:0;background:var(--sheet);padding-bottom:6px;z-index:1}
+.dlg-head h2{font-size:30px}
+.dlg h3{font-size:21px;margin-bottom:6px}
+.dlg section{display:grid;gap:8px;border-top:1px solid #33373d;padding-top:14px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.check{flex-direction:row;align-items:center;gap:10px;font-size:15px;color:#eef0f2!important;min-height:36px}
-.check input{width:20px;height:20px;accent-color:#9b6bff}
-.hint{margin:0;font-size:14px;color:#a3a9b1}
+.check{flex-direction:row;align-items:center;gap:10px;font-size:15px;color:var(--ink);min-height:36px}
+.check input{width:20px;height:20px;min-height:0;accent-color:#9b6bff}
+.hint{margin:0;font-size:14px;color:var(--muted)}
 .inline{display:flex;gap:8px}
-.inline input{flex:1;font:16px var(--font);border-radius:8px;border:1px solid;padding:0 12px;min-height:44px}
+.inline input{flex:1;font:16px var(--font);padding:0 12px}
 .presets{display:flex;flex-wrap:wrap;gap:8px}
 .tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 #edCanvas{width:100%;aspect-ratio:1;border-radius:10px;touch-action:none;cursor:crosshair;display:block}
 .knobs{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 44px}
 .knobs .changed{color:#d2bcff;font-weight:600}
 .evo{display:flex;align-items:end;gap:4px;height:120px;background:#14161a;border-radius:8px;padding:8px}
-.evo span{flex:1;background:#b48cff;border-radius:3px 3px 0 0;min-width:6px}
+.evo span{flex:1;background:var(--lilac);border-radius:3px 3px 0 0;min-width:6px}
 .evo span.crash{background:#ff4a4a}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
-/* Lower bands */
-.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
-.band.alt{background:var(--panel)}
-.band>*{max-width:1240px;margin-inline:auto}
-.band h2{font-size:clamp(30px,3.6vw,44px);margin-bottom:8px}
-.band>p{max-width:70ch;color:var(--muted);margin-top:0;margin-left:max(0px,calc((100% - 1240px) / 2))}
-.band>ol.distilled{margin-left:max(0px,calc((100% - 1240px) / 2))}
-.results{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;margin-top:22px}
-.results h3{font-size:22px;margin-bottom:10px}
-.results .bars{grid-template-columns:130px minmax(0,1fr) 56px;font-size:15px}
-.results .meter{height:22px;background:light-dark(#eceef1,#2c3035)}
+/* How it works */
+.pipeline{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0 14px;counter-reset:step}
+.pipeline li{padding:12px 0 0;border-top:4px solid var(--field-line);counter-increment:step}
+.pipeline li:last-child{border-color:var(--lilac)}
+.pipeline li::before{content:counter(step);font:700 14px/1 var(--display);color:var(--faint)}
+.pipeline h4{font:700 19px/1.1 var(--display);margin:4px 0}
+.pipeline p{margin:0;font-size:14px;color:var(--muted)}
+.results{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}
+.results h4{font:700 18px/1.1 var(--display);margin:0 0 8px}
+.results .bars{grid-template-columns:96px minmax(0,1fr) 52px}
+.results .meter{height:18px}
 .results .meter b.rl{background:var(--rl)}.results .meter b.rules{background:var(--rules)}.results .meter b.hybrid{background:var(--hybrid)}
-.pipeline{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0 16px;margin-top:22px}
-@media (max-width:760px){.pipeline{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.pipeline div{padding:14px 0;border-top:4px solid var(--line)}
-.pipeline div:nth-child(5){border-color:var(--hero)}
-.pipeline h3{font-size:21px;margin-bottom:4px}
-.pipeline p{margin:0;font-size:15px;color:var(--muted)}
-.howto{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:14px;font-size:15px}
-kbd{font:600 13px var(--font);border:1px solid var(--line);border-bottom-width:3px;border-radius:5px;padding:1px 6px;background:var(--panel)}
-.board{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px;margin-top:18px;align-items:start}
-@media (max-width:760px){.board{grid-template-columns:minmax(0,1fr)}}
-.board h3{font-size:22px;margin-bottom:8px}
-.board input{font:16px var(--font);border:1px solid var(--line);border-radius:8px;padding:0 12px;min-height:44px;background:var(--panel);color:var(--ink)}
-.boardlist{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:2px}
-.boardlist li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;padding:8px 10px;border-radius:8px;background:light-dark(#eceef1,#24272c);font-size:16px}
-.boardlist li.you{background:light-dark(#fff3c4,#3a3218)}
-.boardlist li.ai{background:var(--hero-soft)}
-.boardlist li.empty{display:block;color:var(--muted)}
-.distilled{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:8px;max-width:900px}
-.distilled li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) 90px;gap:14px;align-items:baseline;padding:10px 14px;border-left:4px solid var(--hero);background:var(--panel);border-radius:0 8px 8px 0}
-.distilled b{font-family:var(--display);font-size:19px}
+.distilled{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.distilled li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) 120px;gap:12px;align-items:baseline;padding:8px 12px;border-left:4px solid var(--lilac);background:#23262b;border-radius:0 8px 8px 0;font-size:15px}
+.distilled b{font-family:var(--display);font-size:18px}
 .distilled small{color:var(--muted);text-align:right}
-@media (max-width:600px){.distilled li{grid-template-columns:minmax(0,1fr)}.distilled small{text-align:left}}
-footer{border-top:1px solid var(--line);padding:18px max(5vw,16px);color:var(--muted);font-size:14px}
-footer p{max-width:1240px;margin:0 auto}
+.keys{display:flex;flex-wrap:wrap;gap:8px 24px;font-size:15px}
+kbd{font:600 13px var(--font);border:1px solid var(--field-line);border-bottom-width:3px;border-radius:5px;padding:1px 6px;background:var(--field)}
+.boardlist{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.boardlist li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;padding:8px 10px;border-radius:8px;background:#24272c;font-size:16px}
+.boardlist li.you{background:#3a3218}
+.boardlist li.ai{background:#2c2442}
+.boardlist li.empty{display:block;color:var(--muted)}
+.foot{font-size:13px;color:var(--faint);margin:0}
 
-@media (max-width:1100px){
-  body:not(.brain-closed) #ticker{display:none}
-}
-@media (max-width:760px){
+/* ---- Narrow screens: the brain panel moves under the race ---- */
+@media (min-width:1500px){:root{--brainW:460px}}
+@media (max-width:1180px){:root{--brainW:360px}}
+@media (max-width:1040px){
   #ticker{display:none}
+  #learnPanel,body:not(.brain-closed) #learnPanel{left:var(--pad);right:calc(176px + 2*var(--pad))}
+  body:not(.brain-closed) #learnPanel{right:calc(var(--brainW) + 176px + 3*var(--pad))}
+  .learn #mini{display:none}
 }
 @media (max-width:900px){
-  .stage{height:auto;min-height:0;max-height:none;display:flex;flex-direction:column}
-  .viewport{position:relative;height:72svh;min-height:440px}
-  #brain{position:relative;inset:auto;width:auto;margin:0;border-radius:0;border-inline:0;background:#16181b}
-  #brainToggle{display:none!important}
+  :root{--pad:10px}
+  body{overflow:auto}
+  .stage{position:relative;inset:auto;flex-direction:column;min-height:100svh}
+  .viewport{flex:none;height:68svh;min-height:420px}
+  body[data-screen=home] .viewport{height:100svh}
+  #brain{width:auto;margin:0;border-radius:0;border-inline:0;border-bottom:0;background:#16181b;min-height:60svh}
   .brain-closed #brain{display:flex}
-  body:not(.brain-closed) #views{right:10px}
-  body:not(.brain-closed) #hudRight{right:10px}
-  #brain .close{display:none}
-  #topbar{position:relative;background:#16181b;padding:10px 12px}
-  #tower{top:10px;left:10px;min-width:190px}
+  #brainOpen,#brainClose{display:none!important}
+  #home{grid-template-columns:minmax(0,1fr);background:linear-gradient(rgba(10,11,13,.92),rgba(10,11,13,.85))}
+  .setup{justify-self:stretch;width:auto;margin:0 20px 24px}
+  #tower{min-width:200px}
   #tower button{font-size:16px;padding:3px 10px}
-  #views{top:10px;right:10px}
-  #mini{width:120px;height:120px;left:10px;bottom:10px}
-  #hudRight{right:10px;bottom:10px}
-  .gauge{width:150px}
-  .gauge svg{width:120px;height:104px}
-  .gauge .readout{margin-top:-70px}
-  #kmh{font-size:40px}
+  #mini{width:110px;height:110px}
+  .gauge{width:140px}
+  .gauge svg{width:116px;height:100px}
+  .gauge .readout{margin-top:-66px}
+  #kmh{font-size:38px}
+  #toolbar .label{display:none}
+  #toolbar button{padding:0 9px}
+  #learnPanel,body:not(.brain-closed) #learnPanel{position:static;margin:0;border-radius:0;border-inline:0;max-width:none;background:#16181b}
+  .learn #hudRight{display:none}
+  .pipeline{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .distilled li{grid-template-columns:minmax(0,1fr)}
+  .distilled small{text-align:left}
 }
 @media (max-width:600px){
-  #topbar h1{font-size:24px}
-  .controls label{font-size:12px}
-  .controls select,.controls button{min-height:40px;padding:0 10px;font-size:14px}
-  #views .row:not(.keep){display:none}
-  #views .keep button{min-height:34px;padding:0 8px;font-size:13px}
-  #cams button{min-height:34px;padding:0 8px;font-size:13px}
-  #cams{max-width:200px}
-  #views{max-width:calc(100% - 215px)}
+  .logo{font-size:46px}
+  .pitch{font-size:16px}
+  #hudTop{flex-direction:column}
+  #toolbar{justify-content:start}
+  #tower{transform:scale(.88);transform-origin:top left}
   .human-mode #mini,.human-mode #hudRight{display:none}
-  .human-mode #tower{transform:scale(.85);transform-origin:top left}
   #touch button{width:62px;height:62px}
 }
-@media (min-width:901px){.viewport{position:absolute;inset:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
-<body>
-<section class="stage" aria-label="Race">
-  <div id="topbar">
-    <h1>NeuroPilot Grand Prix</h1>
-    <div class="controls">
-      <label for="mode">Race
-        <select id="mode">
-          <option value="watch">Watch the AI race</option>
-          <option value="human">Race the AI yourself</option>
-          <option value="timetrial">Time trial against ghosts</option>
-        </select>
-      </label>
-      <label for="trackSel">Circuit
-        <select id="trackSel"></select>
-      </label>
-      <button id="deleteTrack" type="button" hidden>Delete circuit</button>
-      <label for="laps">Laps
-        <select id="laps"><option>1</option><option selected>2</option><option>3</option></select>
-      </label>
-      <label for="speed">Sim speed
-        <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
-      </label>
-      <button id="start" class="go" type="button">Start race</button>
-    </div>
-  </div>
+<body data-screen="home">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v6.5M4.2 16.5l5.6-3.2M19.8 16.5l-5.6-3.2"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6.8 10.2 11M7 17.2l3.2-4.2M13.8 11 17 6.8M13.8 13 17 17.2"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3"/><path d="M7.5 15h9"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><path d="M12 12 5 5M12 12l7-7M12 12V3"/><path d="M4 20a11 11 0 0 1 16 0"/></symbol>
+  <symbol id="i-cone" viewBox="0 0 24 24"><path d="M9.5 4h5L19 20H5z"/><path d="M3 20h18M8 12h8"/></symbol>
+  <symbol id="i-fast" viewBox="0 0 24 24"><path d="M4 6l8 6-8 6zM12 6l8 6-8 6z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l4 6M21 9l-4 6"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h-1V4z"/></symbol>
+</svg>
 
+<div class="stage">
   <div class="viewport">
     <canvas id="race" tabindex="0" aria-label="3D race view. Click a car to follow it, click the road to drop a tyre stack. Arrow keys or WASD drive when you race."></canvas>
     <div id="tags" aria-hidden="true"></div>
 
-    <div id="tower" class="glass"><div class="clock">Race time <b id="raceClock">0.00s</b></div><div id="towerRows"></div></div>
-
-    <div id="views">
-      <div id="cams" role="group" aria-label="Camera"></div>
-      <div class="row">
-        <button id="sensors" type="button" aria-pressed="true">Sensors and A* line</button>
-        <button id="dropAhead" type="button">Drop a tyre stack ahead</button>
-        <button id="mute" type="button" aria-pressed="false">Sound on</button>
-      </div>
-      <div class="row keep">
-        <button id="openSettings" type="button">Settings</button>
-        <button id="openLab" type="button">AI lab</button>
-        <button id="openEditor" type="button">Build a circuit</button>
-      </div>
-      <button id="brainToggle" type="button" aria-controls="brain" aria-expanded="false">Open the glass box</button>
-    </div>
-
-    <canvas id="mini" class="glass" aria-hidden="true"></canvas>
-
-    <div id="hudRight">
-      <div class="gauge glass" aria-hidden="true">
-        <svg viewBox="0 0 150 130">
-          <circle cx="75" cy="75" r="62" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="9" stroke-dasharray="292.2 400" transform="rotate(135 75 75)" stroke-linecap="round"/>
-          <circle id="rpmArc" cx="75" cy="75" r="62" fill="none" stroke="#7a3cf0" stroke-width="9" stroke-dasharray="292.2 400" stroke-dashoffset="292.2" transform="rotate(135 75 75)" stroke-linecap="round"/>
-        </svg>
-        <div class="readout"><span id="kmh">0</span><span class="unit">km/h</span></div>
-        <div class="gearbox">
-          <span class="pedal brake"><b id="gBrake"></b></span>
-          <span id="gear">N</span>
-          <span class="pedal"><b id="gThrottle"></b></span>
+    <!-- Home -->
+    <section id="home" aria-labelledby="homeTitle">
+      <div class="home-main">
+        <h1 class="logo" id="homeTitle">NeuroPilot<small>Grand Prix</small></h1>
+        <p class="pitch">An AI racing driver with two minds: a neural network that learned by practice, and a rulebook that keeps it safe. Watch it think, race it, or see how it learned.</p>
+        <div class="start-row"><button type="button" class="go" data-go="watch">Watch NeuroPilot race</button></div>
+        <nav class="modes" aria-label="Modes">
+          <button type="button" data-go="learn"><svg class="i"><use href="#i-net"/></svg><b>Watch it learn</b><span>Ten saved copies of the network, from its first training step to its last, race each other.</span><em>New</em></button>
+          <button type="button" data-go="human"><svg class="i"><use href="#i-wheel"/></svg><b>Race the AI</b><span>You drive against all three AI drivers.</span></button>
+          <button type="button" data-go="timetrial"><svg class="i"><use href="#i-flag"/></svg><b>Time trial</b><span>Drive alone and chase NeuroPilot's ghost lap.</span></button>
+          <button type="button" data-go="lab"><svg class="i"><use href="#i-flask"/></svg><b>AI lab</b><span>Change how the rules drive with a sentence, or evolve a new driver.</span></button>
+          <button type="button" data-go="editor"><svg class="i"><use href="#i-pen"/></svg><b>Build a circuit</b><span>Draw a track and drop tyre stacks on it.</span></button>
+        </nav>
+        <div class="home-links">
+          <button type="button" data-open="how">How it works</button>
+          <button type="button" data-open="board">Leaderboard</button>
+          <button type="button" data-open="settings">Settings</button>
         </div>
-        <span id="gaugeName"></span>
       </div>
-    </div>
+      <form class="setup glass" aria-labelledby="setupTitle" onsubmit="return false">
+        <h2 id="setupTitle">Race setup</h2>
+        <div class="row wide">
+          <label for="trackSel">Circuit<select id="trackSel"></select></label>
+          <button id="deleteTrack" type="button" hidden>Delete</button>
+        </div>
+        <label for="laps">Laps<select id="laps"><option>1</option><option selected>2</option><option>3</option></select></label>
+        <label for="setTime">Time of day<select id="setTime"><option value="day">Afternoon</option><option value="sunset">Sunset</option><option value="night">Night</option></select></label>
+        <label for="setWeather" class="wide">Weather<select id="setWeather"><option value="dry">Dry</option><option value="rain">Rain: less grip for everyone</option></select></label>
+      </form>
+    </section>
 
-    <div id="ticker" class="glass" aria-live="polite"></div>
+    <!-- Race HUD -->
+    <div class="hud">
+      <div id="hudTop">
+        <div class="left-col">
+          <button id="menuBtn" type="button" class="glass"><svg class="i"><use href="#i-back"/></svg>Menu</button>
+          <div id="tower" class="glass"><div class="clock">Race time <b id="raceClock">0.00s</b></div><div id="towerRows"></div></div>
+        </div>
+        <div id="toolbar" class="glass" role="toolbar" aria-label="Race controls">
+          <button id="camBtn" type="button" title="Change camera (C)"><svg class="i"><use href="#i-cam"/></svg><span class="label" id="camLabel">Chase</span></button>
+          <button id="sensors" type="button" aria-pressed="true" title="Show sensor rays and the A* line"><svg class="i"><use href="#i-radar"/></svg><span class="label">Sensors</span></button>
+          <button id="dropAhead" type="button" title="Drop a tyre stack in front of the focused car"><svg class="i"><use href="#i-cone"/></svg><span class="label">Tyre stack</span></button>
+          <button id="speedBtn" type="button" title="Simulation speed"><svg class="i"><use href="#i-fast"/></svg><span id="speedLabel">1×</span></button>
+          <button id="mute" type="button" aria-pressed="false" title="Engine sound"><svg class="i"><use href="#i-sound" id="muteIcon"/></svg><span class="sr">Sound</span></button>
+          <span class="sep" aria-hidden="true"></span>
+          <button id="start" type="button" title="Restart the race"><svg class="i"><use href="#i-restart"/></svg><span class="label">Restart</span></button>
+          <button id="brainOpen" type="button" title="Show the AI brain"><svg class="i"><use href="#i-brain"/></svg><span class="label">AI brain</span></button>
+        </div>
+      </div>
 
-    <div id="banner"><div class="glass">
-      <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
-      <span id="bannerText">Loading the circuit…</span>
-      <small id="bannerSub"></small>
-      <button id="bannerStart" class="go" type="button" hidden>Start race</button>
-    </div></div>
+      <canvas id="mini" class="glass" aria-hidden="true"></canvas>
+      <div id="hudRight">
+        <div class="gauge glass" aria-hidden="true">
+          <svg viewBox="0 0 150 130">
+            <circle cx="75" cy="75" r="62" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="9" stroke-dasharray="292.2 400" transform="rotate(135 75 75)" stroke-linecap="round"/>
+            <circle id="rpmArc" cx="75" cy="75" r="62" fill="none" stroke="#7a3cf0" stroke-width="9" stroke-dasharray="292.2 400" stroke-dashoffset="292.2" transform="rotate(135 75 75)" stroke-linecap="round"/>
+          </svg>
+          <div class="readout"><span id="kmh">0</span><span class="unit">km/h</span></div>
+          <div class="gearbox"><span class="pedal brake"><b id="gBrake"></b></span><span id="gear">N</span><span class="pedal"><b id="gThrottle"></b></span></div>
+          <span id="gaugeName"></span>
+        </div>
+      </div>
+      <div id="ticker" class="glass" aria-live="polite"></div>
 
-    <div id="touch">
-      <div><button id="tLeft" type="button" aria-label="Steer left">Left</button><button id="tRight" type="button" aria-label="Steer right">Right</button></div>
-      <div><button id="tBrake" type="button" aria-label="Brake">Brake</button><button id="tGas" type="button" aria-label="Accelerate">Gas</button></div>
+
+      <div id="banner"><div class="glass">
+        <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
+        <span id="bannerText">Loading the circuit…</span>
+        <small id="bannerSub"></small>
+        <button id="bannerStart" class="go" type="button" hidden>Start race</button>
+      </div></div>
+
+      <div id="touch">
+        <div><button id="tLeft" type="button" aria-label="Steer left">Left</button><button id="tRight" type="button" aria-label="Steer right">Right</button></div>
+        <div><button id="tBrake" type="button" aria-label="Brake">Brake</button><button id="tGas" type="button" aria-label="Accelerate">Gas</button></div>
+      </div>
     </div>
   </div>
 
-  <aside id="brain" class="glass" aria-label="Glass box: the focused car's decision">
+  <section id="learnPanel" class="glass" aria-labelledby="learnTitle">
+        <h2 id="learnTitle">How the network learned <small id="learnSub"></small></h2>
+        <canvas id="curve" role="img" aria-label="Share of a lap driven on unseen circuits at each moment of training"></canvas>
+        <div id="learnChips" role="group" aria-label="Follow a training moment"></div>
+        <p id="learnNote"></p>
+      </section>
+
+  <aside id="brain" class="glass" aria-label="AI brain: how the focused car decides">
     <div class="brain-head">
       <h2><i id="bColor"></i><span id="bName">NeuroPilot</span></h2>
       <span class="badge" id="bStrategy">Cruise</span>
-      <button class="close" id="brainClose" type="button">Hide</button>
+      <button id="brainClose" type="button">Hide</button>
     </div>
-    <div class="brain-body">
-      <p class="sub" id="bWhat"></p>
-      <section>
-        <h3>Controls this frame</h3>
-        <div class="bars" id="bControls"></div>
-        <p class="legend" id="bLegend"></p>
-      </section>
-      <section>
-        <h3>Rule engine</h3>
-        <ol class="rules" id="bRules"></ol>
-      </section>
-      <section>
-        <h3>Fuzzy corner brake</h3>
-        <div class="fuzzy" id="bFuzzy"></div>
-      </section>
-      <section>
-        <h3>Facts the rules can see</h3>
-        <div class="facts" id="bFacts"></div>
-      </section>
+    <p id="bWhat"></p>
+    <div role="tablist" aria-label="Brain views">
+      <button role="tab" id="tab-net" aria-controls="panelNet" aria-selected="true">Neural network</button>
+      <button role="tab" id="tab-rules" aria-controls="panelRules" aria-selected="false" tabindex="-1">Rules</button>
+      <button role="tab" id="tab-fuzzy" aria-controls="panelFuzzy" aria-selected="false" tabindex="-1">Fuzzy</button>
+      <button role="tab" id="tab-facts" aria-controls="panelFacts" aria-selected="false" tabindex="-1">Facts</button>
+    </div>
+    <div class="tabpanel" id="panelNet" role="tabpanel" aria-labelledby="tab-net">
+      <canvas id="net" role="img" aria-label="The focused car's neural network: inputs on the left, two layers of 64 neurons, steering, throttle and brake on the right"></canvas>
+      <p class="legend" id="netLegend"><b class="pos">Lilac</b> pushes a neuron up, <b class="neg">amber</b> pushes it down. Lines are the strongest signals this frame; brighter nodes fire harder.</p>
+    </div>
+    <div class="tabpanel" id="panelRules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+      <div><h3>Controls this frame</h3><div class="bars" id="bControls"></div><p class="legend" id="bLegend"></p></div>
+      <div><h3>13 rules, highest priority first</h3><ol class="rules" id="bRules"></ol></div>
+    </div>
+    <div class="tabpanel" id="panelFuzzy" role="tabpanel" aria-labelledby="tab-fuzzy" hidden>
+      <p class="legend">Speed and curve are not just "fast" or "sharp": each belongs to several sets at once. The rules mix them into one brake value.</p>
+      <div class="fuzzy" id="bFuzzy"></div>
+    </div>
+    <div class="tabpanel" id="panelFacts" role="tabpanel" aria-labelledby="tab-facts" hidden>
+      <p class="legend">Every frame the sensor numbers become true or false facts. These are all the rules can see.</p>
+      <div class="facts" id="bFacts"></div>
     </div>
   </aside>
-</section>
+</div>
 
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog" class="dlg">
     <div class="dlg-head"><h2 id="settingsTitle">Settings</h2><button value="close">Done</button></div>
     <div class="grid2">
-      <label for="setTime">Time of day
-        <select id="setTime"><option value="day">Afternoon</option><option value="sunset">Sunset</option><option value="night">Night</option></select>
-      </label>
-      <label for="setWeather">Weather
-        <select id="setWeather"><option value="dry">Dry</option><option value="rain">Rain (less grip)</option></select>
-      </label>
       <label for="setQuality">Graphics
         <select id="setQuality"><option value="auto">Automatic</option><option value="high">High: bloom and shadows</option><option value="low">Low: fastest</option></select>
       </label>
@@ -384,7 +446,6 @@ footer p{max-width:1240px;margin:0 auto}
     <label class="check"><input type="checkbox" id="setClaude"> Claude commentates the race</label>
     <p class="hint" id="claudeNote"></p>
     <label class="check"><input type="checkbox" id="setVoice"> Read commentary aloud</label>
-    <p class="hint">Rain lowers grip for every car: braking is weaker and the car slides wide past its cornering limit. None of the drivers trained in the wet.</p>
   </form>
 </dialog>
 
@@ -408,12 +469,12 @@ footer p{max-width:1240px;margin:0 auto}
       <p class="hint">Bar: current value. Tick: the trained value.</p>
     </section>
     <section>
-      <h3>Watch a driver learn this circuit</h3>
+      <h3>Evolve a driver for this circuit</h3>
       <p class="hint">Starts from a clumsy line-follower and evolves its four gains: eight tries per generation, the fastest clean lap survives. Runs in your browser, on the circuit without tyre stacks.</p>
       <div class="evo" id="evoChart" aria-label="Best lap per generation"></div>
       <p class="hint" id="evoStatus">Taller bars are faster laps. Short red bars are crashes.</p>
       <div class="presets">
-        <button type="button" id="evoStart" class="go">Start training</button>
+        <button type="button" id="evoStart" class="go">Start evolving</button>
         <button type="button" id="evoRace" disabled>Race the evolved driver</button>
         <button type="button" id="evoReset">Back to Rules only</button>
       </div>
@@ -441,57 +502,53 @@ footer p{max-width:1240px;margin:0 auto}
   </div>
 </dialog>
 
-
-<section class="band" id="board">
-  <h2>Time trial leaderboard</h2>
-  <p>Pick <b>Time trial against ghosts</b>, drive alone, and chase NeuroPilot's ghost and your own best run.</p>
-  <div class="board">
-    <div>
-      <h3 id="boardTitle">Circuit</h3>
-      <ol id="boardRows" class="boardlist"></ol>
-      <p class="hint" id="boardNote"></p>
-    </div>
-    <label for="boardName">Your name on the board
-      <input id="boardName" type="text" maxlength="24" placeholder="Driver name">
-    </label>
+<dialog id="how" class="wide" aria-labelledby="howTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="howTitle">How NeuroPilot decides</h2><form method="dialog"><button value="close">Close</button></form></div>
+    <p class="hint">Thirty times a second the car runs the same five steps as the Python package in this project. The neural network proposes; the rules decide what the car may actually do.</p>
+    <ol class="pipeline">
+      <li><h4>Sensors</h4><p>Seven distance rays, speed, position on the road, heading error and the curve 20 m ahead.</p></li>
+      <li><h4>Neural network</h4><p>A PPO policy (14 inputs, two layers of 64) proposes steering, throttle and brake. It learned from 2 million practice steps.</p></li>
+      <li><h4>Facts</h4><p>The numbers become 18 true or false facts, such as "sharp turn" or "obstacle in path".</p></li>
+      <li><h4>Rules, fuzzy logic, A*</h4><p>13 prioritised rules fire. Fuzzy logic sets corner braking; A* plans a way round tyre stacks.</p></li>
+      <li><h4>Safety shield</h4><p>The proposal is clamped into what the rules allow. The car only drives the shielded action.</p></li>
+    </ol>
+    <section>
+      <h3>Who drives best on circuits nobody has seen</h3>
+      <p class="hint" id="resultsLead"></p>
+      <div class="results" id="resultsBars"></div>
+    </section>
+    <section id="distilled">
+      <h3>What the network learned, in plain rules</h3>
+      <p class="hint" id="distilledLead"></p>
+      <ol class="distilled" id="distilledRules"></ol>
+    </section>
+    <section>
+      <h3>Controls</h3>
+      <div class="keys">
+        <span><kbd>↑</kbd> <kbd>W</kbd> accelerate</span>
+        <span><kbd>↓</kbd> <kbd>S</kbd> brake</span>
+        <span><kbd>←</kbd> <kbd>→</kbd> <kbd>A</kbd> <kbd>D</kbd> steer</span>
+        <span><kbd>1</kbd>–<kbd>9</kbd> follow a car</span>
+        <span><kbd>C</kbd> change camera</span>
+        <span><kbd>Esc</kbd> menu</span>
+        <span>Click the road to drop a tyre stack</span>
+      </div>
+      <p class="foot">Physics, sensors, rules, fuzzy logic and the planner are ports of the project's Python code and are checked step for step against it. Contact, rain and the evolved driver are game features; the measured results use the Python setup. 3D graphics: three.js (MIT licence).</p>
+    </section>
   </div>
-</section>
+</dialog>
 
-<section class="band" id="results">
-  <h2>Who drives best when nobody has seen the track</h2>
-  <p id="resultsLead">Measured in Python on held-out circuits, each with tyre stacks on the racing line. One lap per run.</p>
-  <div class="results" id="resultsBars"></div>
-</section>
-
-<section class="band alt">
-  <h2>How NeuroPilot decides, 30 times a second</h2>
-  <p>The neural network proposes, the rules dispose. Every step runs the same pipeline as the Python package in this repository.</p>
-  <div class="pipeline">
-    <div><h3>Sensors</h3><p>Seven distance rays, speed, lateral offset, heading error and the curvature 20 m ahead.</p></div>
-    <div><h3>Neural proposal</h3><p>A PPO policy (14 inputs, two layers of 64) asks for steering, throttle and brake.</p></div>
-    <div><h3>Facts</h3><p>Raw numbers become 18 true-or-false facts such as "sharp turn ahead" or "obstacle in path".</p></div>
-    <div><h3>Rules, fuzzy and A*</h3><p>13 prioritised rules fire. Corner braking comes from a fuzzy controller; detours from A* in the track's own frame.</p></div>
-    <div><h3>Safety shield</h3><p>The proposal is clamped into the envelope the rules allow. The car only ever drives the shielded action.</p></div>
+<dialog id="board" aria-labelledby="boardHead">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="boardHead">Time trial leaderboard</h2><form method="dialog"><button value="close">Close</button></form></div>
+    <h3 id="boardTitle">Circuit</h3>
+    <ol id="boardRows" class="boardlist"></ol>
+    <p class="hint" id="boardNote"></p>
+    <label for="boardName">Your name on the board<input id="boardName" type="text" maxlength="24" placeholder="Driver name"></label>
+    <button type="button" class="go" data-go="timetrial">Set a time</button>
   </div>
-  <div class="howto">
-    <span><kbd>↑</kbd> <kbd>W</kbd> accelerate</span>
-    <span><kbd>↓</kbd> <kbd>S</kbd> brake</span>
-    <span><kbd>←</kbd> <kbd>→</kbd> <kbd>A</kbd> <kbd>D</kbd> steer</span>
-    <span><kbd>1</kbd>–<kbd>4</kbd> follow a car</span>
-    <span><kbd>C</kbd> change camera</span>
-    <span><kbd>V</kbd> helicopter view</span>
-    <span>Settings: night, rain, contact, Claude commentary</span>
-    <span>Click the road to drop a tyre stack</span>
-  </div>
-</section>
-
-<section class="band" id="distilled">
-  <h2>What the network learned, in plain rules</h2>
-  <p id="distilledLead"></p>
-  <ol class="distilled" id="distilledRules"></ol>
-</section>
-
-<footer><p>NeuroPilot: neuro-symbolic autonomous racing. Physics, sensors, rules, fuzzy logic and the planner are ports of the project's Python code and are checked step for step against it. Wheel-to-wheel contact, rain and the evolved driver are game features; the measured results above use the Python setup. 3D graphics use three.js (MIT licence).</p></footer>
+</dialog>
 
 <script type="module" src="js/main.js"></script>
 </body>

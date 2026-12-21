@@ -22,7 +22,9 @@ export const fmt = (t) => {
   return m ? `${m}:${s}` : `${t.toFixed(2)}s`;
 };
 
-export function createRace({ spec, policy, mode, laps, onSay, contact = true, grip = 1, driver = null, entrants = null, names = {} }) {
+// drivers: optional list of extra driver definitions, each { id, name, color, what, number, policy },
+// raced as pure networks with no shield (the "watch it learn" timeline uses one per training moment)
+export function createRace({ spec, policy, mode, laps, onSay, contact = true, grip = 1, driver = null, entrants = null, names = {}, drivers = null }) {
   const track = new Track(spec.controlPoints);
   const obstacles = spec.obstacles.map((o) => [...o]);
   const race = {
@@ -49,7 +51,7 @@ export function createRace({ spec, policy, mode, laps, onSay, contact = true, gr
   }
 
   const all = [HUMAN, ...DRIVERS];
-  const list = (entrants ? entrants.map((id) => all.find((d) => d.id === id)) : mode === "human" ? all : DRIVERS)
+  const list = (drivers || (entrants ? entrants.map((id) => all.find((d) => d.id === id)) : mode === "human" ? all : DRIVERS))
     .map((d) => (names[d.id] ? { ...d, ...names[d.id] } : d));
   race.racers = list.map((d, i) => makeRacer(d, i));
 
@@ -59,9 +61,14 @@ export function createRace({ spec, policy, mode, laps, onSay, contact = true, gr
     const opponents = race.contact ? race.racers.filter((o) => o !== r && !o.retired && o.respawn <= 0).map((o) => o.car) : null;
     const s = readSensors(r.car, track, race.segments, opponents);
     let proposed;
+    let acts = null;
     if (r.id === "rules") proposed = (driver || ruleDriver)(s);
     else if (r.id === "human") proposed = { ...race.input };
-    else proposed = decodeAction(policy(observation({ ...s, opponentGapInMeter: null, opponentClosingSpeed: 0 })));
+    else {
+      const net = r.policy || policy;
+      acts = net.forward(observation({ ...s, opponentGapInMeter: null, opponentClosingSpeed: 0 }));
+      proposed = decodeAction(acts.at(-1).map((v) => clip(v, -1, 1)));
+    }
     // Every car is evaluated by the rules, so the panel can show what pure RL ignores
     const out = decide(s, proposed, r.ctx);
     let final = proposed;
@@ -71,7 +78,7 @@ export function createRace({ spec, policy, mode, laps, onSay, contact = true, gr
       final = sh.action;
       changed = sh.changed;
     }
-    r.last = { s, proposed, final, out, changed, plan: r.ctx.plan };
+    r.last = { s, proposed, final, out, changed, plan: r.ctx.plan, acts };
     if (!dryRun && changed && !r.finished) r.shieldSteps++;
     return final;
   };

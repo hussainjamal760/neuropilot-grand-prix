@@ -599,7 +599,9 @@ export const ruleDriver = makeRuleDriver();
 
 export function makePolicy(json) {
   const layers = json.layers.map((l) => ({ W: l.W, b: l.b, tanh: l.act === "tanh" }));
-  return (obs) => {
+  // Every layer's output, input first: what the network visualisation draws
+  const forward = (obs) => {
+    const acts = [obs];
     let x = obs;
     for (const { W, b, tanh } of layers) {
       const y = new Array(b.length);
@@ -609,10 +611,15 @@ export function makePolicy(json) {
         for (let j = 0; j < x.length; j++) sum += row[j] * x[j];
         y[i] = tanh ? Math.tanh(sum) : sum;
       }
+      acts.push(y);
       x = y;
     }
-    return x.map((v) => clip(v, -1, 1));
+    return acts;
   };
+  const policy = (obs) => forward(obs).at(-1).map((v) => clip(v, -1, 1));
+  policy.forward = forward;
+  policy.layers = layers;
+  return policy;
 }
 
 export { wrapAngle };

@@ -596,7 +596,7 @@ export class World {
     labelLayer.replaceChildren();
     this.labels.clear();
     for (const r of race.racers) {
-      const car = makeCar(r.color, { hybrid: 7, rl: 21, rules: 44, human: 1 }[r.id] ?? 9);
+      const car = makeCar(r.color, r.number ?? { hybrid: 7, rl: 21, rules: 44, human: 1 }[r.id] ?? 9);
       car.userData.id = r.id;
       scene.add(car);
       this.cars.set(r.id, car);
